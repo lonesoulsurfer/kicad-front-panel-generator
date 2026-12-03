@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.34.0
+
+- **Direction for your own texts:** click a text that you added, and choose **Direction**: *Across*, *Stacked*, *On its side* (read from the bottom) or *On its side, reading down*. These are the same choices as for the title.
+- A text on its side is one KiCad text, turned 90 or 270 degrees. You can still move it or retype it in KiCad.
+- A stacked text is one KiCad text for each letter, so the letters are exactly where the preview shows them. Change a stacked text in Panel Generator, not in KiCad.
+- A line of a block (several lines lined up on the left) that you turn or stack is then held by its middle.
+
 ## 0.33.3
 
 - **A deleted box round a row now shows in Result:** when you click a box round a row of pots (buttons, jacks) and press Delete, the box stays off, also with its tick box on. Before, nothing told you this, so the box looked broken. Result now says *"you deleted the box round ..."* and how to bring it back.

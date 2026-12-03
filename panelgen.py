@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.33.3"
+VERSION = "0.34.0"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -1277,7 +1277,7 @@ def check_keepouts(keeps, placed, art, log):
         ring = k.difference(g['geom'])
         hit = []
         for L in placed:
-            if box(L['x'] - L['w'] / 2, L['y'] - L['h'] / 2, L['x'] + L['w'] / 2, L['y'] + L['h'] / 2).intersection(ring).area > 0.01:
+            if box(*label_rect(L)).intersection(ring).area > 0.01:
                 L['status'] = 'warn'
                 hit.append(f"'{L['text']}'")
         if any(p.intersection(ring).area > 0.05 for p in art if hasattr(p, 'intersection')):
@@ -1571,12 +1571,20 @@ def make_labels(pcb, cutouts, groups, outline, a, edits, log, no_hole=(), clear=
         # whatever the real width of each line is; its middle (for checks and boxes) is worked out from the width
         al = t.get('align') if t.get('align') in ('left', 'right') else None
         mx = t['x'] + (tw / 2 if al == 'left' else -tw / 2 if al == 'right' else 0)
+        dr = t.get('dir') if t.get('dir') in TEXT_DIRS else None
+        extra = dict(align=al, ax=round(t['x'], 4)) if al else {}
+        if dr:                                    # stacked or on its side: held by its middle, like the title
+            extra = dict(dir=dr)
+            if dr == 'stacked':
+                tw = max([text_width(ch, th, bold, a.label_font) for ch in tx if ch.strip()] or [th])
+                extra['bh'] = round((len(tx) - 1) * th * STACK_PITCH + th, 4)
+            else:
+                tw, extra['bh'] = th, round(tw, 4)
         placed.append(dict(fid='text:' + t['id'], ref='your text', text=tx, x=round(mx, 4), y=round(t['y'], 4),
-                           auto=(round(mx, 4), round(t['y'], 4)), h=th, w=tw, status='ok', own=True,
-                           **(dict(align=al, ax=round(t['x'], 4)) if al else {})))
+                           auto=(round(mx, 4), round(t['y'], 4)), h=th, w=tw, status='ok', own=True, **extra))
     # checks: over a cutout, off the panel, on top of another label (sizes are estimates)
     holes = [g['geom'] for g in groups]
-    boxes = [box(L['x'] - L['w'] / 2, L['y'] - L['h'] / 2, L['x'] + L['w'] / 2, L['y'] + L['h'] / 2) for L in placed]
+    boxes = [box(*label_rect(L)) for L in placed]
     for i, (L, b) in enumerate(zip(placed, boxes)):
         if any(b.intersects(g) for g in holes):
             L['status'] = 'warn'; log.append(f"WARN  label '{L['text']}' ({L['ref']}) runs into a cutout - move it, or set it above/below in Edit labels")
@@ -1594,12 +1602,21 @@ def label_items(placed, a, uuids, log=None):
     bold = ' (bold yes)' if a.label_bold == 'on' else ''
     out = []
     for L in placed:
+        if L.get('dir') == 'stacked':
+            # one KiCad text for each letter, so the letters are exactly where the preview shows them. KiCad can't
+            # give them back as one text, so change a stacked text in Panel Generator, not in KiCad.
+            L['split'] = True
+            for n, (ch, x, y) in enumerate(stacked_letters(L)):
+                one = dict(L, text=ch, x=x, y=y, fid=f"{L['fid']}#{n}"); one.pop('dir', None); one.pop('bh', None)
+                out += label_items([one], a, uuids, log)
+            continue
         miss = missing_chars(L['text'], a.label_font, a.label_bold == 'on') if a.label_font else set()
         if miss:
             # KiCad would print an empty box for each character the font hasn't got: put the text on as shapes, with
             # those characters from a font that has them. It can't be retyped in KiCad, but it moves as a group.
-            polys = _text_shapes(L['text'], L.get('ax', L['x']), L['y'], L['h'], a.label_font,
-                                 a.label_bold == 'on', align=L.get('align'))
+            polys = (label_shapes(L, a.label_font, a.label_bold == 'on') if L.get('dir') else
+                     _text_shapes(L['text'], L.get('ax', L['x']), L['y'], L['h'], a.label_font,
+                                  a.label_bold == 'on', align=L.get('align')))
             if polys:
                 L['drawn'] = True
                 for n, p in enumerate(q for poly in polys for q in fracture(poly)):
@@ -1614,7 +1631,7 @@ def label_items(placed, a, uuids, log=None):
         txt = L['text'].replace('\\', '\\\\').replace('"', '\\"')
         al = L.get('align')
         just = f' (justify {al})' if al else ''
-        out.append(f'\t(gr_text "{txt}" (at {fmt(L.get("ax", L["x"]))} {fmt(L["y"])} 0) (layer "F.SilkS") (uuid "{u}") '
+        out.append(f'\t(gr_text "{txt}" (at {fmt(L.get("ax", L["x"]))} {fmt(L["y"])} {KICAD_ANGLE.get(L.get("dir"), 0)}) (layer "F.SilkS") (uuid "{u}") '
                    f'(effects (font {font}(size {fmt(L["h"])} {fmt(L["h"])}) (thickness {fmt(L["h"] * (0.2 if a.label_bold == "on" else 0.15))}){bold}){just}))')
     return out
 
@@ -2063,6 +2080,30 @@ def text_shapes(text, cx, cy, h, font='', bold=False):
 
 _missing_cache = {}
 
+TEXT_DIRS = ('stacked', 'on', 'on-mirror')   # a text of your own can go as the title can: stacked, or on its side
+STACK_PITCH = 1.35                           # stacked letters: one under the other, this x the text size apart
+KICAD_ANGLE = {'on': 90, 'on-mirror': 270}   # on its side: read from the bottom (90), or from the top (270)
+
+def label_rect(L):
+    """The box a label (or a text of your own) takes on the panel: (x1, y1, x2, y2)."""
+    hh = L.get('bh', L['h'])
+    return (L['x'] - L['w'] / 2, L['y'] - hh / 2, L['x'] + L['w'] / 2, L['y'] + hh / 2)
+
+def stacked_letters(L):
+    """(letter, x, y) of each letter of a stacked text, top to bottom (spaces leave a gap)."""
+    n = len(L['text'])
+    return [(ch, L['x'], L['y'] + (i - (n - 1) / 2) * L['h'] * STACK_PITCH) for i, ch in enumerate(L['text']) if ch.strip()]
+
+def label_shapes(L, font='', bold=False):
+    """A label as polygons, in its direction: across, stacked, or on its side."""
+    d = L.get('dir')
+    if d == 'stacked':
+        return [p for ch, x, y in stacked_letters(L) for p in text_shapes(ch, x, y, L['h'], font, bold)]
+    if d in KICAD_ANGLE:
+        return [shapely_translate(affinity.rotate(p, -KICAD_ANGLE[d], origin=(0, 0)), L['x'], L['y'])
+                for p in text_shapes(L['text'], 0, 0, L['h'], font, bold)]
+    return text_shapes(L['text'], L['x'], L['y'], L['h'], font, bold)
+
 def missing_chars(text, font, bold=False):
     """The characters of a text that your font hasn't got (a pixel font with no arrows, say). KiCad prints an empty
     box for each of them, so a text with any is put on the panel as shapes instead. Empty when the font can't be found
@@ -2322,7 +2363,7 @@ def auto_artwork(cutouts, fps, groups, outline, placed, a, edits, log, no_hole=(
     holes = unary_union([g['geom'] for g in groups]) if groups else Point(0, 0).buffer(0)
     keep_out = holes.buffer(0.4)
     inside = outline.buffer(-0.6)
-    label_box = {L['fid']: box(L['x'] - L['w'] / 2, L['y'] - L['h'] / 2, L['x'] + L['w'] / 2, L['y'] + L['h'] / 2)
+    label_box = {L['fid']: box(*label_rect(L))
                  for L in placed}
     parts = {}
     for c in cutouts:
@@ -2417,7 +2458,7 @@ def auto_artwork(cutouts, fps, groups, outline, placed, a, edits, log, no_hole=(
             own = unary_union([x['geom'] for x in cs])
             hb = list(own.buffer(1.2).bounds)                              # round the hole only
             bx = list(hb)
-            txt = text_shapes(L['text'], L['x'], L['y'], L['h'], font, sbold) if L else []
+            txt = label_shapes(L, font, sbold) if L else []
             if txt:
                 lb = unary_union(txt).buffer(0.8, join_style=2).bounds     # the real text, not the estimate
                 bx = [min(bx[0], lb[0]), min(bx[1], lb[1]), max(bx[2], lb[2]), max(bx[3], lb[3])]
@@ -2835,8 +2876,8 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
         key = 'box:' + L['fid']
         g = edits.get(key, {})
         pad_x, pad_y = max(0.8, L['h'] * 0.35), max(0.45, L['h'] * 0.25)
-        txt = text_shapes(L['text'], L['x'], L['y'], L['h'], font, sbold)
-        tb = unary_union(txt).bounds if txt else (L['x'] - L['w'] / 2, L['y'] - L['h'] / 2, L['x'] + L['w'] / 2, L['y'] + L['h'] / 2)
+        txt = label_shapes(L, font, sbold)
+        tb = unary_union(txt).bounds if txt else label_rect(L)
         def around(tb, ox=0.0, oy=0.0):
             return (tb[0] - pad_x - g.get('l', 0.0) + ox, tb[1] - pad_y - g.get('t', 0.0) + oy,
                     tb[2] + pad_x + g.get('r', 0.0) + ox, tb[3] + pad_y + g.get('b', 0.0) + oy)
@@ -2858,17 +2899,17 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
             sx, sy = (g.get('r', 0.0) - g.get('l', 0.0)) / 2, (g.get('b', 0.0) - g.get('t', 0.0)) / 2
             if sx or sy:
                 L['x'], L['y'] = round(L['x'] + sx, 4), round(L['y'] + sy, 4)
-                txt = text_shapes(L['text'], L['x'], L['y'], L['h'], font, sbold)
+                txt = label_shapes(L, font, sbold)
                 tb = unary_union(txt).bounds if txt else tb
         # an end can come in past its first size (to line up with a key, say), but the box always holds its texts
-        need = [tb] + [unary_union(mt).bounds for mt in (text_shapes(M['text'], M['x'], M['y'], M['h'], font, sbold)
+        need = [tb] + [unary_union(mt).bounds for mt in (label_shapes(M, font, sbold)
                                                          for M in inner) if mt]
         bx = (min(bx[0], min(q[0] for q in need) - pad_x), min(bx[1], min(q[1] for q in need) - pad_y),
               max(bx[2], max(q[2] for q in need) + pad_x), max(bx[3], max(q[3] for q in need) + pad_y))
         shape = rounded_box(*bx, min(0.8, (bx[3] - bx[1]) / 3))
         if spec == 'filled':
             for M in [L] + inner:
-                mt = txt if M is L else text_shapes(M['text'], M['x'], M['y'], M['h'], font, sbold)
+                mt = txt if M is L else label_shapes(M, font, sbold)
                 if mt:
                     shape = shape.difference(unary_union(mt))
                     knocked.add(M['fid'])
@@ -2879,7 +2920,7 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
             # TrueType text a little higher than its size says (about 0.07 x the size with some fonts), which left it
             # off centre in its box
             for M in [L] + inner:
-                mt = txt if M is L else text_shapes(M['text'], M['x'], M['y'], M['h'], font, sbold)
+                mt = txt if M is L else label_shapes(M, font, sbold)
                 if mt:
                     polys += mt
                     knocked.add(M['fid'])
@@ -3019,7 +3060,7 @@ def mark_shapes(marks, groups, anchors, placed, a, edits, outline, log):
             for L in placed:                           # labels inside a filled shape are cut out of it
                 if L['fid'] in knocked or not shape.contains(Point(L['x'], L['y'])):
                     continue
-                txt = text_shapes(L['text'], L['x'], L['y'], L['h'], font, sbold)
+                txt = label_shapes(L, font, sbold)
                 if txt:
                     ink = ink.difference(unary_union(txt))
                     knocked.add(L['fid'])
@@ -3787,7 +3828,7 @@ def main(argv=None, preview=None):
                'outline': outline_ids, 'outline_box': [round(v, 4) for v in (x1, y1, x2, y2)],
                'generated': generated, 'suppressed': suppressed, 'kept': kept,
                'texts_generated': {L['fid'][5:]: dict(uuid=L['uuid'], at=[L.get('ax', L['x']), L['y']], text=L['text'])
-                                   for L in placed if L.get('own') and not L.get('drawn')},
+                                   for L in placed if L.get('own') and not L.get('drawn') and not L.get('split')},
                'labels_generated': {L['fid']: dict(uuid=L['uuid'], at=[L['x'], L['y']], auto=list(L['auto']), text=L['text'],
                                                     ref=L['ref']) for L in placed if not L.get('own') and not L.get('drawn')},
                'label_edits': label_edits, 'ignore_uncut': ignore_uncut, 'texts': texts, 'art_pos': a._art_pos,

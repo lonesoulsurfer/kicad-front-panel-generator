@@ -206,6 +206,24 @@ def run(app):
     else:
         check('a deleted row box is gone, and Result says how to bring it back', False)
 
+    # texts of your own stacked or on their side, as the title can be
+    kept = app.ui.get('texts', [])
+    app.ui['texts'] = [dict(id='st', text='ACID', x=60, y=45, size=2, dir='stacked'),
+                       dict(id='up', text='UP SIDE', x=20, y=45, size=2, dir='on'),
+                       dict(id='dn', text='DOWN', x=30, y=45, size=2, dir='on-mirror')]
+    app.persist_ui(); app.update_preview(); app.update()
+    own = {L['fid']: L for L in app.pv['labels'] if L.get('own')}
+    st, up = own.get('text:st'), own.get('text:up')
+    check('a stacked text is tall and narrow, a text on its side too',
+          st is not None and up is not None and P.label_rect(st)[3] - P.label_rect(st)[1] > 3 * st['w']
+          and P.label_rect(up)[3] - P.label_rect(up)[1] > 3 * up['w'])
+    generate(app)
+    pan = open(os.path.join(work, 'synth', 'Front Panel', 'Front', 'Demo_Synth_panel.kicad_pcb'), encoding='utf-8').read()
+    check('in KiCad: on its side is turned 90 or 270, stacked is one text per letter',
+          re.search(r'gr_text "UP SIDE" \(at 20 45 90\)', pan) is not None and re.search(r'gr_text "DOWN" \(at 30 45 270\)', pan) is not None
+          and all(re.search(r'gr_text "%s" \(at 60 [0-9.]+ 0\)' % ch, pan) for ch in 'ACID'))
+    app.ui['texts'] = kept; app.persist_ui(); app.update_preview(); app.update()
+
     flat_layout_test()
     check('no error boxes', not said)
 

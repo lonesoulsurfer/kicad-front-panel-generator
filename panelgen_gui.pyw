@@ -1923,8 +1923,7 @@ class App(tk.Tk):
         self.targets += [(tuple(tb['box']), 'tab', tb) for tb in pv.get('tab_boxes', [])]
         self.targets += [(tuple(ln['box']), 'line', ln) for ln in pv.get('lines', [])]
         for L in pv.get('labels', []):
-            self.targets.append(((L['x'] - L['w'] / 2, L['y'] - L['h'] / 2, L['x'] + L['w'] / 2, L['y'] + L['h'] / 2),
-                                 'text' if L.get('own') else 'label', L))
+            self.targets.append((self.pg.label_rect(L), 'text' if L.get('own') else 'label', L))
         for it in pv.get('art_items', []):
             self.targets.append((it['box'], 'art', it))
         for k in pv.get('knocked', []):            # labels cut out of an output box, edge tab or bar: the box follows them
@@ -1938,9 +1937,22 @@ class App(tk.Tk):
             # label's box. Tk centres the whole line (with room for accents and descenders), which drew the letters
             # low: draw them on KiCad's baseline instead.
             al = L.get('align')                     # a line of a block: held by its left or right end
-            i = c.create_text(X(L.get('ax', L['x'])), Y(L['y'] + L['h'] / 2) + self.font_descent(fnt),
-                              anchor={'left': 'sw', 'right': 'se'}.get(al, 's'), text=L['text'],
-                              fill='#ffffff' if L['status'] == 'ok' else '#ffb347', font=fnt)
+            col = '#ffffff' if L['status'] == 'ok' else '#ffb347'
+            down = Y(L['y'] + L['h'] / 2) + self.font_descent(fnt) - Y(L['y'])     # middle to baseline, in pixels
+            if L.get('dir') == 'stacked':           # each letter where KiCad puts it
+                ids_ = [c.create_text(X(x), Y(y) + down, anchor='s', text=ch, fill=col, font=fnt)
+                        for ch, x, y in self.pg.stacked_letters(L)]
+                i = ids_[0] if ids_ else c.create_text(X(L['x']), Y(L['y']), text='')
+                for j in ids_[1:]:
+                    c.addtag_withtag(f'lbl{i}', j)
+                c.addtag_withtag(f'lbl{i}', i); i = f'lbl{i}'
+            elif L.get('dir') in self.pg.KICAD_ANGLE:   # on its side: turned round its middle, as KiCad turns it
+                ang = self.pg.KICAD_ANGLE[L['dir']]
+                i = c.create_text(X(L['x']) + (down if ang == 90 else -down), Y(L['y']), anchor='s', angle=ang,
+                                  text=L['text'], fill=col, font=fnt)
+            else:
+                i = c.create_text(X(L.get('ax', L['x'])), Y(L['y'] + L['h'] / 2) + self.font_descent(fnt),
+                                  anchor={'left': 'sw', 'right': 'se'}.get(al, 's'), text=L['text'], fill=col, font=fnt)
             c.tag_bind(i, '<Enter>', lambda e, L=L: self.hover.config(
                 text=f"{L['ref']}  ·  label '{L['text']}'" + ('  ·  runs into something (see Result)' if L['status'] != 'ok' else '')
                      + ('  ·  drag to move, right-click to change or delete' if L.get('own') else '  ·  drag to move, click to edit')))
@@ -2849,7 +2861,7 @@ class App(tk.Tk):
         # the middle of the gap between whatever is either side of it (e.g. between a screen and an edge tab)
         w2, h2 = (b[2] - b[0]) / 2, (b[3] - b[1]) / 2
         obst = [sh['geom'].bounds for sh in holes] + boxes + \
-               [(L['x'] - L['w'] / 2, L['y'] - L['h'] / 2, L['x'] + L['w'] / 2, L['y'] + L['h'] / 2)
+               [self.pg.label_rect(L)
                 for L in self.pv.get('labels', []) if not (d is not None and (L is d or mates(L)))]
         row = [o for o in obst if o[1] < cy + h2 and o[3] > cy - h2]
         left = max([o[2] for o in row if o[2] <= cx - w2 + 0.01] + [x1])
@@ -3066,6 +3078,27 @@ class App(tk.Tk):
             entry(row, f"{float(d.get('h') or (o or {}).get('size') or 0):g}", sets); ttk.Label(row, text='mm').pack(side='left')
             self.box_choice(fld('Box'), o.get('box') if o else None, lambda v: (o.__setitem__('box', v) if v else o.pop('box', None),
                                                                          self.persist_ui(), self.update_preview()))
+            row = fld('Direction')
+            xdir = self._sel_xdir = tk.StringVar(value=next((k for k, x in TITLE_DIRS.items() if x == (o or {}).get('dir')), 'Across'))
+            cbx = ttk.Combobox(row, textvariable=xdir, values=list(TITLE_DIRS), width=24, state='readonly'); cbx.pack(side='left')
+            def setxdir(_=None):
+                if o is None:
+                    return
+                dv = TITLE_DIRS[xdir.get()]
+                if dv == 'off':
+                    o.pop('dir', None)
+                else:
+                    if o.get('align') in ('left', 'right'):     # a line of a block: from now on held by its middle
+                        L_ = next((L for L in self.pv.get('labels', []) if L.get('fid') == d['fid']), None)
+                        if L_ is not None:
+                            o['x'] = L_['x']
+                        o.pop('align', None)
+                    o['dir'] = dv
+                self.persist_ui(); self.update_preview()
+            cbx.bind('<<ComboboxSelected>>', setxdir)
+            if (o or {}).get('dir') == 'stacked':
+                ttk.Label(box, text='Stacked: each letter is a separate text in KiCad. Change it here, not in KiCad.',
+                          style='Dim.TLabel', wraplength=440, justify='left').pack(anchor='w', pady=(4, 0))
             ttk.Button(box, text='Delete text', command=lambda: (self.text_delete(d['fid']), self.select(None))).pack(anchor='w', pady=(6, 0))
         elif kind == 'label':
             head.config(text=f"Label: {d.get('ref', '')}")
