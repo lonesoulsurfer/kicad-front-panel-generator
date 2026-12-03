@@ -150,6 +150,33 @@ def run(app):
     check('KiCad items: kept when the panel is generated again',
           t2.count('ADDED IN KICAD') == 1 and t2.count('OVER A HOLE') == 1 and '11111111-2222-3333-4444-777777777777' in t2)
 
+    # box ends can come in past their first size; a box never gets shorter than its text
+    app.switch_design('Front'); app.update()
+    st = next(t for t in app.ui['texts'] if t['text'] == 'FIRST LINE')
+    st['box'] = 'filled'; key = 'box:text:' + st['id']
+    tbox = lambda: next(b for b in app.pv['tab_boxes'] if b['key'] == key)
+    app.persist_ui(); app.update_preview(); app.update(); b0 = tbox()['box']
+    app.ui['label_edits'][key] = {'r': 10.0, 'l': -4.0}; app.update_preview(); app.update(); b1 = tbox()['box']
+    check('a box end comes in past its first size', abs(b1[0] - (b0[0] + 4)) < 0.05 and abs(b1[2] - (b0[2] + 10)) < 0.05)
+    app.ui['label_edits'][key] = {'r': 10.0, 'l': -40.0}; app.update_preview(); app.update(); b2 = tbox()['box']
+    kb = next(k['box'] for k in app.pv['knocked'] if k['text'] == 'FIRST LINE')
+    check('a box never gets shorter than its text', b2[0] < kb[0] and kb[2] < b2[2])
+    st.pop('box'); app.ui['label_edits'].pop(key, None)
+    # an output box can go round its hole only, with its label printed outside it
+    app.vars['labels_on'].set(True); app.vars['art_outputs'].set(True); app.update_preview(); app.update()
+    outs = [b for b in app.pv['tab_boxes'] if b['kind'] == 'output']
+    if outs:
+        o = outs[0]; fid = o['key'][4:]
+        cut = lambda: any(k['fid'] == fid for k in app.pv['knocked'])
+        was = cut()
+        app.ui['label_edits']['tab:*output'] = {'t': -(o['hole'][1] - o['box'][1])}; app.update_preview(); app.update()
+        o2 = next(b for b in app.pv['tab_boxes'] if b['key'] == o['key'])
+        check('an output box can go round its hole only, its label outside',
+              was and not cut() and abs(o2['box'][1] - o['hole'][1]) < 0.05 and any(L['fid'] == fid for L in app.pv['labels']))
+        app.ui['label_edits'].pop('tab:*output', None)
+    else:
+        check('an output box can go round its hole only, its label outside', False)
+
     flat_layout_test()
     check('no error boxes', not said)
 

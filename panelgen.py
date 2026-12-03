@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.33.0"
+VERSION = "0.33.1"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -2414,14 +2414,31 @@ def auto_artwork(cutouts, fps, groups, outline, placed, a, edits, log, no_hole=(
             if not out or edits.get('tab:' + fid, {}).get('off'):     # deleted in the window
                 continue
             own = unary_union([x['geom'] for x in cs])
-            bx = list(own.buffer(1.2).bounds)
+            hb = list(own.buffer(1.2).bounds)                              # round the hole only
+            bx = list(hb)
             txt = text_shapes(L['text'], L['x'], L['y'], L['h'], font, sbold) if L else []
             if txt:
                 lb = unary_union(txt).buffer(0.8, join_style=2).bounds     # the real text, not the estimate
                 bx = [min(bx[0], lb[0]), min(bx[1], lb[1]), max(bx[2], lb[2]), max(bx[3], lb[3])]
             tkey = 'tab:' + fid
-            g_ = box_sides(edits, tkey, 'tab:*output')                    # made bigger in the window (this one, or all)
+            g_ = box_sides(edits, tkey, 'tab:*output')                    # made bigger (or smaller) in the window
             bx = [bx[0] - g_.get('l', 0.0), bx[1] - g_.get('t', 0.0), bx[2] + g_.get('r', 0.0), bx[3] + g_.get('b', 0.0)]
+            # Pulled in past the label (top edge down under a label above, or bottom edge up over a label below), the
+            # box goes round the hole only and the label is printed outside it. It never goes into the hole itself.
+            if txt:
+                tt = unary_union(txt).bounds
+                above = (tt[1] + tt[3]) / 2 < (hb[1] + hb[3]) / 2
+                if above and bx[1] > tt[3]:
+                    bx[1] = min(max(bx[1], tt[3] + 0.6), hb[1]); txt = []
+                elif not above and bx[3] < tt[1]:
+                    bx[3] = max(min(bx[3], tt[1] - 0.6), hb[3]); txt = []
+                elif above:
+                    bx[1] = min(bx[1], lb[1])                              # part way: the whole label stays in
+                else:
+                    bx[3] = max(bx[3], lb[3])
+                if txt:
+                    bx[0], bx[2] = min(bx[0], lb[0]), max(bx[2], lb[2])
+            bx = [min(bx[0], hb[0]), min(bx[1], hb[1]), max(bx[2], hb[2]), max(bx[3], hb[3])]
             tab = rounded_box(*bx, 1.0)
             if txt:
                 tab = tab.difference(unary_union(txt))
@@ -2432,7 +2449,7 @@ def auto_artwork(cutouts, fps, groups, outline, placed, a, edits, log, no_hole=(
                 log.append(f"NOTE  the output box for {ref_of(fid)} runs into a nearby hole - it's trimmed there. "
                            "Move the label or the part if it looks odd")
             tabs.append(tab.difference(own.buffer(0.3)).difference(others))
-            a._tab_boxes.append(dict(key=tkey, kind='output', edges='ltrb', box=tab.bounds, ref=ref_of(fid)))
+            a._tab_boxes.append(dict(key=tkey, kind='output', edges='ltrb', box=tab.bounds, ref=ref_of(fid), hole=tuple(hb)))
         if tabs:
             shapes.append(unary_union(tabs).intersection(inside))
         else:
@@ -2833,6 +2850,11 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
                 L['x'], L['y'] = round(L['x'] + sx, 4), round(L['y'] + sy, 4)
                 txt = text_shapes(L['text'], L['x'], L['y'], L['h'], font, sbold)
                 tb = unary_union(txt).bounds if txt else tb
+        # an end can come in past its first size (to line up with a key, say), but the box always holds its texts
+        need = [tb] + [unary_union(mt).bounds for mt in (text_shapes(M['text'], M['x'], M['y'], M['h'], font, sbold)
+                                                         for M in inner) if mt]
+        bx = (min(bx[0], min(q[0] for q in need) - pad_x), min(bx[1], min(q[1] for q in need) - pad_y),
+              max(bx[2], max(q[2] for q in need) + pad_x), max(bx[3], max(q[3] for q in need) + pad_y))
         shape = rounded_box(*bx, min(0.8, (bx[3] - bx[1]) / 3))
         if spec == 'filled':
             for M in [L] + inner:

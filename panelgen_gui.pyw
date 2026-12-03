@@ -2553,9 +2553,19 @@ class App(tk.Tk):
                             g.pop(k, None)
                 else:                                              # a tab or a box round text; its opposite side may follow
                     delta = grow - g.get(edge, 0.0)
-                    for k in (edge + {'l': 'r', 'r': 'l', 't': 'b', 'b': 't'}[edge] if mirror else edge):
+                    kind = t[2]['kind']
+                    opp = {'l': 'r', 'r': 'l', 't': 'b', 'b': 't'}
+                    if kind == 'output' and t[2].get('hole'):
+                        # it can come in, down to the hole (past its label: the box then goes round the hole only)
+                        i = {'l': 0, 't': 1, 'r': 2, 'b': 3}[edge]
+                        room = (t[2]['hole'][i] - t[2]['box'][i]) * (1 if edge in 'lt' else -1)
+                        delta = max(delta, -room)
+                    for k in (edge + opp[edge] if mirror else edge):
                         x = g.get(k, 0.0) + delta
-                        if x > 0.01:
+                        if kind == 'textbox':
+                            # an end can come in past its first size, as long as the box stays as long as its text
+                            x = max(x, -g.get(opp[k], 0.0))
+                        if x > 0.01 or (kind in ('textbox', 'output') and x < -0.01):
                             g[k] = round(x, 3)
                         else:
                             g.pop(k, None)

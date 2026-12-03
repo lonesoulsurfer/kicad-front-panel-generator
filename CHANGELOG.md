@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.33.1
+
+- **The ends of a box round text can come in:** an end could only be pulled out from its first size, never in. So after you pulled the right end out over the keys, the left end could not come in to line up with a key. Each end now comes in or goes out, and the text stays in the middle. The box never gets shorter than its text.
+- **An output box can go round its hole only:** pull the top of the box down past its label (or the bottom up past a label below the jack). The box then goes round the hole only, and the label is printed above it, not cut out. Pull it back up to put the label in the box again. It starts with the label in it, as before.
+
 ## 0.33.0
 
 - **What you add in KiCad shows in the preview:** text, lines, arcs, circles, boxes and shapes that you add to a panel in KiCad on the printed side (F.Silkscreen), and the drawings of footprints such as a logo, now show in the preview in blue. They were always kept and printed, but you couldn't see them here.
