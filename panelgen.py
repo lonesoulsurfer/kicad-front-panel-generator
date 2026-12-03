@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.33.1"
+VERSION = "0.33.2"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -2422,6 +2422,7 @@ def auto_artwork(cutouts, fps, groups, outline, placed, a, edits, log, no_hole=(
                 bx = [min(bx[0], lb[0]), min(bx[1], lb[1]), max(bx[2], lb[2]), max(bx[3], lb[3])]
             tkey = 'tab:' + fid
             g_ = box_sides(edits, tkey, 'tab:*output')                    # made bigger (or smaller) in the window
+            base = tuple(bx)                                               # its first size, before your changes
             bx = [bx[0] - g_.get('l', 0.0), bx[1] - g_.get('t', 0.0), bx[2] + g_.get('r', 0.0), bx[3] + g_.get('b', 0.0)]
             # Pulled in past the label (top edge down under a label above, or bottom edge up over a label below), the
             # box goes round the hole only and the label is printed outside it. It never goes into the hole itself.
@@ -2449,7 +2450,7 @@ def auto_artwork(cutouts, fps, groups, outline, placed, a, edits, log, no_hole=(
                 log.append(f"NOTE  the output box for {ref_of(fid)} runs into a nearby hole - it's trimmed there. "
                            "Move the label or the part if it looks odd")
             tabs.append(tab.difference(own.buffer(0.3)).difference(others))
-            a._tab_boxes.append(dict(key=tkey, kind='output', edges='ltrb', box=tab.bounds, ref=ref_of(fid), hole=tuple(hb)))
+            a._tab_boxes.append(dict(key=tkey, kind='output', edges='ltrb', box=tab.bounds, ref=ref_of(fid), hole=tuple(hb), base=base))
         if tabs:
             shapes.append(unary_union(tabs).intersection(inside))
         else:

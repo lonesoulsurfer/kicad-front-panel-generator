@@ -173,7 +173,18 @@ def run(app):
         o2 = next(b for b in app.pv['tab_boxes'] if b['key'] == o['key'])
         check('an output box can go round its hole only, its label outside',
               was and not cut() and abs(o2['box'][1] - o['hole'][1]) < 0.05 and any(L['fid'] == fid for L in app.pv['labels']))
-        app.ui['label_edits'].pop('tab:*output', None)
+        app.ui['label_edits'].pop('tab:*output', None); app.update_preview(); app.update()
+        # sizes from the centre of the hole: typed exactly, and the same on all sides
+        o = next(b for b in app.pv['tab_boxes'] if b['key'] == o['key'])
+        app.set_output_dists(o, {'l': 6.0}); app.update()
+        o = next(b for b in app.pv['tab_boxes'] if b['key'] == o['key'])
+        check('an output box side typed as a distance from the hole centre', abs(app.output_dists(o)['l'] - 6.0) < 0.02)
+        app.set_output_dists(o, {k: 4.3 for k in 'ltrb'}); app.update()
+        o = next(b for b in app.pv['tab_boxes'] if b['key'] == o['key'])
+        dd = app.output_dists(o)
+        check('an output box the same on all sides (label outside)', max(dd.values()) - min(dd.values()) < 0.02
+              and abs(dd['l'] - 4.3) < 0.02 and not cut())
+        app.ui['label_edits'].pop('tab:*output', None); app.ui['label_edits'].pop(o['key'], None)
     else:
         check('an output box can go round its hole only, its label outside', False)
 

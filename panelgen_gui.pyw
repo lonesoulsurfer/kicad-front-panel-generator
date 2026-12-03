@@ -2206,6 +2206,36 @@ class App(tk.Tk):
             else:
                 E.pop(tb['key'], None)
 
+    def hole_centre(self, d):
+        h = d.get('hole')
+        return ((h[0] + h[2]) / 2, (h[1] + h[3]) / 2) if h else None
+
+    def output_dists(self, d):
+        """An output box's edges as distances from the centre of its hole: left, top, right, bottom."""
+        cx, cy = self.hole_centre(d)
+        b = d['box']
+        return {'l': cx - b[0], 't': cy - b[1], 'r': b[2] - cx, 'b': b[3] - cy}
+
+    def set_output_dists(self, d, want):
+        """Put an output box's edges at these distances from the centre of its hole ({'l': 7.5, ...}). The sides are kept
+        as how much bigger the box is than its first size, so work out the change from where each edge is now."""
+        gg = self.ui['label_edits'].setdefault(d['key'], {})
+        if not any(k in gg for k in self.SIDES):
+            gg.update(self.box_sides_now(d['key']))
+        base = self.output_dists(dict(d, box=d['base']))      # each side is kept as its change from the first size
+        hole = self.output_dists(dict(d, box=d['hole']))       # the box can't go inside the hole's own margin
+        for k, v in want.items():
+            v = max(v, hole[k])
+            x = round(v - base[k], 3)
+            if abs(x) > 0.005:
+                gg[k] = x
+            else:
+                gg.pop(k, None)
+        if not gg:
+            self.ui['label_edits'].pop(d['key'], None)
+        self.sync_boxes(d['key'])
+        self.persist_ui(); self.update_preview()
+
     def mirrored(self, d, edge, e):
         """Pulling this edge also moves the opposite one: the sides of a box round controls, the top and bottom of a box
         round text, and the ends of a bar shared by several labels. Hold Shift to move just the one edge."""
@@ -2424,8 +2454,23 @@ class App(tk.Tk):
                 if mirror:                                     # the opposite side follows, so what's inside stays centred
                     i, j = {'l': (0, 2), 'r': (2, 0), 't': (1, 3), 'b': (3, 1)}[edge]
                     nb[j] = b[j] - (pos - b[i])
+                hc = self.hole_centre(t[2]) if t[2]['kind'] == 'output' else None
+                if hc and self.cfg.get('even_outputs', False):  # all four sides: a square on the hole
+                    rad = max(abs(pos - hc[0 if axis == 0 else 1]), 0.1)
+                    nb = [hc[0] - rad, hc[1] - rad, hc[0] + rad, hc[1] + rad]
                 c = self.canvas
                 c.delete('dragbox')
+                # the size as you drag (and, round a hole, how far each edge is from its centre)
+                info = f"{nb[2] - nb[0]:.2f} × {nb[3] - nb[1]:.2f} mm"
+                if hc:
+                    info += (f"   from the hole's centre: L {hc[0] - nb[0]:.2f}  T {hc[1] - nb[1]:.2f}  "
+                             f"R {nb[2] - hc[0]:.2f}  B {nb[3] - hc[1]:.2f}")
+                ti = c.create_text(ox + nb[0] * sc + 3, oy + nb[3] * sc + 8, text=info, anchor='nw', fill='#ffd28a',
+                                   font=('TkDefaultFont', 9, 'bold'), tags='dragbox')
+                bb = c.bbox(ti)                                  # on a dark band, so it reads over the panel and off it
+                if bb:
+                    c.tag_lower(c.create_rectangle(bb[0] - 3, bb[1] - 2, bb[2] + 3, bb[3] + 2, fill='#1f2933',
+                                                   outline='', tags='dragbox'), ti)
                 if g is not None:
                     if axis == 0:
                         c.create_line(ox + g * sc, 0, ox + g * sc, c.winfo_height(), fill='#ff4fd8', dash=(3, 3), tags='dragbox')
@@ -2523,6 +2568,14 @@ class App(tk.Tk):
             self.drag = None
             self.canvas.config(cursor='')
             self.canvas.delete('dragbox')
+            if moved and t[1] == 'tab' and edge and t[2]['kind'] == 'output' and t[2].get('hole') \
+                    and self.cfg.get('even_outputs', False):
+                hc = self.hole_centre(t[2])
+                pos = t[2]['box'][{'l': 0, 't': 1, 'r': 2, 'b': 3}[edge]] + dx
+                rad = round(abs(pos - hc[0 if edge in 'lr' else 1]), 2)
+                self.set_output_dists(t[2], {k: rad for k in 'ltrb'})
+                self.select(t)
+                return
             if moved and t[1] == 'tab' and edge:
                 g = self.ui['label_edits'].setdefault(t[2]['key'], {})
                 group = t[2]['kind'] == 'group'
@@ -3084,7 +3137,38 @@ class App(tk.Tk):
                               'group': 'Box round '}.get(d['kind'], '') + d.get('ref', ''))
             g = self.box_sides_now(d['key']) if d['kind'] in ('group', 'output') else self.ui['label_edits'].get(d['key'], {})
             group = d['kind'] == 'group'
-            for edge in ('ltb' if group else d['edges']):
+            if d['kind'] == 'output' and d.get('hole'):
+                # from the centre of the hole to each edge: easy to make even, and to match between boxes
+                dist = self.output_dists(d)
+                b = d['box']
+                ttk.Label(fld('Box size'), text=f"{b[2] - b[0]:.2f} × {b[3] - b[1]:.2f} mm").pack(side='left')
+                ttk.Label(fld('From the centre'), text='of the hole to each edge:', style='Dim.TLabel').pack(side='left')
+                even = tk.BooleanVar(value=bool(self.cfg.get('even_outputs', False)))
+                for edge in 'ltrb':
+                    row = fld({'l': '   Left edge', 't': '   Top edge', 'r': '   Right edge', 'b': '   Bottom edge'}[edge])
+                    def setd(v, edge=edge):
+                        x = num(v, 0, 80)
+                        if x is None or abs(x - self.output_dists(d)[edge]) < 1e-3:
+                            return
+                        self.set_output_dists(d, {k: x for k in 'ltrb'} if even.get() else {edge: x})
+                    entry(row, f"{dist[edge]:.2f}", setd); ttk.Label(row, text='mm').pack(side='left')
+                def set_even():
+                    self.cfg['even_outputs'] = even.get(); self.save_cfg()
+                    if even.get():                     # square it up now: every side as far out as the furthest side
+                        dd = self.output_dists(d)      # that isn't reaching up (or down) for the label
+                        x = round(max(dd['l'], dd['r'], min(dd['t'], dd['b'])), 2)
+                        self.set_output_dists(d, {k: x for k in 'ltrb'})
+                cb_ = ttk.Checkbutton(box, text='Same on all sides (a square, centred on the hole)', variable=even, command=set_even)
+                cb_.pack(anchor='w', pady=(4, 0))
+                if even.get() and max(dist.values()) - min(dist.values()) > 0.05:
+                    ttk.Label(box, text="It can't be square at this size: one side would cut through the label, so the label "
+                                        "stays in the box. Make the box smaller (the label is then printed outside it) or "
+                                        "bigger (the label goes in it).", style='Dim.TLabel', wraplength=440,
+                              justify='left').pack(anchor='w', pady=(2, 0))
+                Tip(cb_, 'On: a size you type sets all four sides, and dragging any edge moves all four, so the box stays '
+                         'square and centred on its hole. If the box then no longer reaches the label, the label is printed '
+                         'above it.')
+            for edge in ('' if d['kind'] == 'output' and d.get('hole') else 'ltb' if group else d['edges']):
                 row = fld('Bigger on ' + ('both sides' if group and edge == 'l' else
                                           'the ' + {'l': 'left', 'r': 'right', 't': 'top', 'b': 'bottom'}[edge]))
                 def setg(v, edge=edge):

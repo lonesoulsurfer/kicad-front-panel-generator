@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.33.2
+
+- **Output box sizes from the centre of the hole:** click an output box, and the left side shows its size and the distance from the centre of the hole to each edge (left, top, right, bottom). Type a distance, and that edge goes exactly there. This replaces the "Bigger on the left/top/..." values, which were changes from an automatic size and hard to make even.
+- **Same on all sides:** a new tick box for output boxes. On: a distance you type sets all four sides, and dragging any edge moves all four, so the box stays square and centred on its hole. If a side would cut through the label, the label stays in the box, and a note says so.
+- **The size shows while you drag** an edge of a tab or box, and for an output box also the distance from the hole's centre to each edge.
+
 ## 0.33.1
 
 - **The ends of a box round text can come in:** an end could only be pulled out from its first size, never in. So after you pulled the right end out over the keys, the left end could not come in to line up with a key. Each end now comes in or goes out, and the text stays in the middle. The box never gets shorter than its text.
