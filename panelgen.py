@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.33.2"
+VERSION = "0.33.3"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -2331,6 +2331,7 @@ def auto_artwork(cutouts, fps, groups, outline, placed, a, edits, log, no_hole=(
         parts.setdefault(c['id'], []).append(c)
     shapes, dropped = [], 0
     a._knock_boxes = {}                       # labels cut out of a box or tab: where their text is, for dragging
+    a._gone_boxes = []                        # boxes round rows that you deleted in the window
     a._tab_boxes = []                         # output boxes and edge tabs, for lining things up in the window
     def other_labels(fid):
         return unary_union([b for f, b in label_box.items() if f != fid]) if len(label_box) > 1 else None
@@ -2589,7 +2590,15 @@ def auto_artwork(cutouts, fps, groups, outline, placed, a, edits, log, no_hole=(
         boxes_done = []
         for run in sorted(runs_of(0) + runs_of(1), key=len, reverse=True):
             ids = {i['fid'] for i in run}
-            if any(ids & d for d in boxes_done) or edits.get('group:' + min(ids), {}).get('off'):
+            if any(ids & d for d in boxes_done):
+                continue
+            if edits.get('group:' + min(ids), {}).get('off'):            # deleted in the window: say so, or it looks like a fault
+                names = ', '.join(fps[i['fid']].ref for i in run)
+                of_ = {'toggle': 'button'}.get(run[0]['kind'], run[0]['kind'])
+                a._gone_boxes.append(dict(key='group:' + min(ids), of=of_, ref=names))
+                boxes_done.append(ids)
+                log.append(f"NOTE  you deleted the box round {names}. To bring it back, untick and tick its Box tick box, "
+                           "or right-click the panel and choose Bring back deleted boxes")
                 continue
             parts_geo = []
             for i in run:
@@ -3642,6 +3651,7 @@ def main(argv=None, preview=None):
                    f"{sum(1 for r in label_rows if not r['hide'] and not r['text'].strip())} with no text)")
     a._markers = [] if a._back else part_markers(pcb, set(cfg.get('_none_ids', set())) | set(ignore_uncut), outline)
     a._auto, knocked, a._art_items, a._knock_boxes, a._tab_boxes = [], set(), [], {}, []
+    a._gone_boxes = []
     if a.auto_art == 'on':
         n0 = len(log)
         a._auto, knocked = auto_artwork(cutouts + manual, part_fps, groups, outline, placed, a, label_edits, log,
@@ -3733,7 +3743,7 @@ def main(argv=None, preview=None):
                      added=[dict(s, box=list(c['geom'].bounds), ref=c['ref']) for s in added
                             for c in cutouts if c['key'] == f"add:{s['id']}"],
                      keepouts=[dict(geom=k, bad=bad) for k, bad in keep_res],
-                     knocked=[dict(fid=f, **v) for f, v in a._knock_boxes.items()], tab_boxes=a._tab_boxes,
+                     knocked=[dict(fid=f, **v) for f, v in a._knock_boxes.items()], tab_boxes=a._tab_boxes, gone_boxes=a._gone_boxes,
                      lines=[dict(i, box=i['_box']) for i in lines if '_box' in i],
                      images=[dict(id=i['id'], box=i['_box'], w=i['w'], invert=i.get('invert', False), rot=i.get('rot', 0))
                              for i in shown_images if '_box' in i])

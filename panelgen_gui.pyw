@@ -225,6 +225,7 @@ class App(tk.Tk):
         v['art_outputs'] = tk.BooleanVar(); v['art_border'] = tk.BooleanVar()
         for k in GROUP_KINDS:
             v['art_groups_' + k] = tk.BooleanVar()
+            v['art_groups_' + k].trace_add('write', lambda *_, k=k: self.group_ticked(k))
         v['copper'] = tk.BooleanVar(value=True)
         v['art_tabs'] = tk.BooleanVar(); v['border_radius'] = tk.StringVar(value='0')
         v['border_width'] = tk.StringVar(value='0.6')
@@ -1769,6 +1770,7 @@ class App(tk.Tk):
                 self.show_result(text, [], 2, preview=True)
             return
         self.pv = pv
+        self.gone_seen = {**getattr(self, 'gone_seen', {}), **{b['key']: b.get('of') for b in pv.get('gone_boxes', [])}}
         self.save_settings(pv.get('settings'))
         self.note_guides(pv['log'])
         if 'label_edits' in pv:
@@ -4207,6 +4209,18 @@ class App(tk.Tk):
             self.vars['art_title' if d['key'] == 'title' else 'art_maker'].set('')
             self.sel = None
             self.hover.config(text=f"{'Title' if d['key'] == 'title' else 'Maker name'} deleted - Undo brings it back.")
+
+    def group_ticked(self, kind):
+        """Ticking 'A box round a row of ...' again brings back the boxes of that kind that you deleted."""
+        was = getattr(self, '_group_was', {}).get(kind, False)
+        self._group_was = {**getattr(self, '_group_was', {}), kind: self.vars['art_groups_' + kind].get()}
+        if getattr(self, 'loading', True) or was or not self._group_was[kind]:          # only when you tick it (off -> on)
+            return
+        gone = [k for k, of in getattr(self, 'gone_seen', {}).items() if of == kind]   # (the preview has none while it's unticked)
+        if gone and getattr(self, 'ui', None):
+            for key in gone:
+                self.ui['label_edits'].pop(key, None)
+            self.persist_ui()
 
     def textbox_delete(self, d):
         """A box you put round a label or text: the box goes, the text stays (and so do others it reached over)."""

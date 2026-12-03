@@ -188,6 +188,24 @@ def run(app):
     else:
         check('an output box can go round its hole only, its label outside', False)
 
+    # a box round a row of pots: deleted with the Delete key, then brought back with its tick box
+    kept = app.ui.get('texts', []); app.ui['texts'] = []           # (the texts the tests above added are in its way)
+    v = app.vars; v['art_on'].set(True); v['art_groups_pot'].set(True); app.update_preview(); app.update()
+    grp = [b for b in app.pv['tab_boxes'] if b['kind'] == 'group' and b.get('of') == 'pot']
+    if grp:
+        app.multi, app.shape_sel, app.body_sel = [], [], None
+        app.sel = app.sel_key(next(t for t in app.targets if t[1] == 'tab' and t[2]['key'] == grp[0]['key'])); app.delete_selected(); app.update_preview(); app.update()
+        gone = not any(b['key'] == grp[0]['key'] for b in app.pv['tab_boxes'])
+        check('a deleted row box is gone, and Result says how to bring it back',
+              gone and any('you deleted the box round' in l for l in app.pv['log']))
+        v['art_groups_pot'].set(False); app.update_preview(); app.update()
+        v['art_groups_pot'].set(True); app.update_preview(); app.update()
+        check('untick and tick brings a deleted row box back', any(b['key'] == grp[0]['key'] for b in app.pv['tab_boxes']))
+        v['art_groups_pot'].set(False)
+        app.ui['texts'] = kept; app.update_preview(); app.update()
+    else:
+        check('a deleted row box is gone, and Result says how to bring it back', False)
+
     flat_layout_test()
     check('no error boxes', not said)
 

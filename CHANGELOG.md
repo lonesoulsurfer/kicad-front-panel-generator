@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.33.3
+
+- **A deleted box round a row now shows in Result:** when you click a box round a row of pots (buttons, jacks) and press Delete, the box stays off, also with its tick box on. Before, nothing told you this, so the box looked broken. Result now says *"you deleted the box round ..."* and how to bring it back.
+- **Untick and tick the Box tick box to bring a deleted box back.** The right-click command **Bring back deleted boxes** also still works.
+
 ## 0.33.2
 
 - **Output box sizes from the centre of the hole:** click an output box, and the left side shows its size and the distance from the centre of the hole to each edge (left, top, right, bottom). Type a distance, and that edge goes exactly there. This replaces the "Bigger on the left/top/..." values, which were changes from an automatic size and hard to make even.
