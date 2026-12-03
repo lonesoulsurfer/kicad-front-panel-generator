@@ -222,6 +222,13 @@ def run(app):
     check('in KiCad: on its side is turned 90 or 270, stacked is one text per letter',
           re.search(r'gr_text "UP SIDE" \(at 20 45 90\)', pan) is not None and re.search(r'gr_text "DOWN" \(at 30 45 270\)', pan) is not None
           and all(re.search(r'gr_text "%s" \(at 60 [0-9.]+ 0\)' % ch, pan) for ch in 'ACID'))
+    app.ui['texts'] = [dict(id='sb', text='ACID', x=60, y=45, size=2, dir='stacked', box='outline'),
+                       dict(id='ab', text='ACID', x=100, y=15, size=2, box='outline')]
+    app.persist_ui(); app.update_preview(); app.update()
+    bx = {b['key']: b['box'] for b in app.pv['tab_boxes'] if b['kind'] == 'textbox'}
+    sb, ab = bx.get('box:text:sb'), bx.get('box:text:ab')
+    check('a box round a stacked text is as wide as the same box across is tall',
+          sb is not None and ab is not None and abs((sb[2] - sb[0]) - (ab[3] - ab[1])) < 0.05)
     app.ui['texts'] = kept; app.persist_ui(); app.update_preview(); app.update()
 
     flat_layout_test()

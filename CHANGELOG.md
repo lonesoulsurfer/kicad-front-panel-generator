@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.34.1
+
+- **A box round a stacked text is as wide as the same box across is tall.** Before, it was wider, because it got the room for the ends of a text on its sides. A box round a text on its side now also gets the same room as across, turned. Only letters that are wider than they are tall (some fonts) make a stacked box wider, because the box must hold them.
+
 ## 0.34.0
 
 - **Direction for your own texts:** click a text that you added, and choose **Direction**: *Across*, *Stacked*, *On its side* (read from the bottom) or *On its side, reading down*. These are the same choices as for the title.

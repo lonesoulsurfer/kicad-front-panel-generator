@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.34.0"
+VERSION = "0.34.1"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -2878,6 +2878,15 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
         pad_x, pad_y = max(0.8, L['h'] * 0.35), max(0.45, L['h'] * 0.25)
         txt = label_shapes(L, font, sbold)
         tb = unary_union(txt).bounds if txt else label_rect(L)
+        if L.get('dir'):
+            # stacked or on its side: the ends of the text get the end room and its sides the side room, as across,
+            # and a stacked box is as wide as the same text's box across is tall (wider only for letters wider than that)
+            pad_x, pad_y = pad_y, pad_x
+            if L['dir'] == 'stacked' and txt:
+                ac = text_shapes(L['text'], 0, 0, L['h'], font, sbold)
+                if ac:
+                    b_ = unary_union(ac).bounds; half = (b_[3] - b_[1]) / 2
+                    tb = (min(tb[0], L['x'] - half), tb[1], max(tb[2], L['x'] + half), tb[3])
         def around(tb, ox=0.0, oy=0.0):
             return (tb[0] - pad_x - g.get('l', 0.0) + ox, tb[1] - pad_y - g.get('t', 0.0) + oy,
                     tb[2] + pad_x + g.get('r', 0.0) + ox, tb[3] + pad_y + g.get('b', 0.0) + oy)
