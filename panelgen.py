@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.34.1"
+VERSION = "0.35.0"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -2854,7 +2854,7 @@ def image_items(images, folder, outline, groups, log):
                 out += fracture(p)
     return out
 
-def text_boxes(placed, texts, edits, a, groups, outline, log):
+def text_boxes(placed, texts, edits, a, groups, outline, log, keys=()):
     """Boxes round texts or labels you asked for one (a double-function key: SAVE/LOAD over two keys): 'outline' draws a
     line round the text, 'filled' a solid bar with the text cut out of it. Each can be made longer in the window.
     Returns (silkscreen polygons, labels now cut out of a bar)."""
@@ -2866,6 +2866,16 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
     polys, knocked = [], set()
     spec_of = lambda L: own.get(L['fid'], {}).get('box') if L['fid'] in own else edits.get(L['fid'], {}).get('box')
     taken = set()                                # texts already inside another bar
+    band_of = {}
+    def band(M, mb):
+        """Top and bottom of a text for its box: the height of its capitals, so a '/' or a 'Q' doesn't make one box
+        taller than the next. Only letters that reach well past that (a 'g' that is not in capitals) make it bigger."""
+        if M['h'] not in band_of:
+            hs = text_shapes('H', 0, 0, M['h'], font, sbold)
+            band_of[M['h']] = unary_union(hs).bounds[1::2] if hs else (-M['h'] / 2, M['h'] / 2)
+        b0, b1 = band_of[M['h']]; y0, y1 = M['y'] + b0, M['y'] + b1
+        slack = max(0.45, M['h'] * 0.25) * 0.6
+        return (mb[0], mb[1] if mb[1] < y0 - slack else y0, mb[2], mb[3] if mb[3] > y1 + slack else y1)
     def reach(L):                                # the longest bar goes first, so it takes in the shorter ones it covers
         g = edits.get('box:' + L['fid'], {})
         return -(L['w'] + g.get('l', 0.0) + g.get('r', 0.0)) * (L['h'] + g.get('t', 0.0) + g.get('b', 0.0))
@@ -2878,6 +2888,8 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
         pad_x, pad_y = max(0.8, L['h'] * 0.35), max(0.45, L['h'] * 0.25)
         txt = label_shapes(L, font, sbold)
         tb = unary_union(txt).bounds if txt else label_rect(L)
+        if txt and not L.get('dir'):
+            tb = band(L, tb)
         if L.get('dir'):
             # stacked or on its side: the ends of the text get the end room and its sides the side room, as across,
             # and a stacked box is as wide as the same text's box across is tall (wider only for letters wider than that)
@@ -2885,7 +2897,7 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
             if L['dir'] == 'stacked' and txt:
                 ac = text_shapes(L['text'], 0, 0, L['h'], font, sbold)
                 if ac:
-                    b_ = unary_union(ac).bounds; half = (b_[3] - b_[1]) / 2
+                    b_ = band(dict(L, y=0.0), unary_union(ac).bounds); half = (b_[3] - b_[1]) / 2
                     tb = (min(tb[0], L['x'] - half), tb[1], max(tb[2], L['x'] + half), tb[3])
         def around(tb, ox=0.0, oy=0.0):
             return (tb[0] - pad_x - g.get('l', 0.0) + ox, tb[1] - pad_y - g.get('t', 0.0) + oy,
@@ -2909,12 +2921,41 @@ def text_boxes(placed, texts, edits, a, groups, outline, log):
             if sx or sy:
                 L['x'], L['y'] = round(L['x'] + sx, 4), round(L['y'] + sy, 4)
                 txt = label_shapes(L, font, sbold)
-                tb = unary_union(txt).bounds if txt else tb
+                tb = band(L, unary_union(txt).bounds) if txt and not L.get('dir') else unary_union(txt).bounds if txt else tb
         # an end can come in past its first size (to line up with a key, say), but the box always holds its texts
-        need = [tb] + [unary_union(mt).bounds for mt in (label_shapes(M, font, sbold)
-                                                         for M in inner) if mt]
+        need = [tb] + [band(M, unary_union(mt).bounds) if not M.get('dir') else unary_union(mt).bounds
+                       for M, mt in ((M, label_shapes(M, font, sbold)) for M in inner) if mt]
         bx = (min(bx[0], min(q[0] for q in need) - pad_x), min(bx[1], min(q[1] for q in need) - pad_y),
               max(bx[2], max(q[2] for q in need) + pad_x), max(bx[3], max(q[3] for q in need) + pad_y))
+        if not L.get('dir'):
+            # one height for every box (Box height), the box's middle on the middle of its capitals
+            bh = getattr(a, 'box_height', 0.0) or 0.0
+            if bh > 0:
+                ys = [q for q in need]
+                mid = (min(q[1] for q in ys) + max(q[3] for q in ys)) / 2
+                bx = (bx[0], mid - bh / 2 - g.get('t', 0.0), bx[2], mid + bh / 2 + g.get('b', 0.0))
+            # over a row of keys: the ends a set gap in from the outer keys it covers (pull an end over the next key to
+            # take that one in too), so every bar lines up with its keys the same way
+            if getattr(a, 'box_key_ends', 'off') == 'on' and keys:
+                kg = getattr(a, 'box_key_gap', 1.0)
+                ov = lambda k: min(bx[2], k[2]) - max(bx[0], k[0])
+                over = [k for k in keys if ov(k) > 0.4 * (k[2] - k[0]) or ov(k) > 0.4 * (bx[2] - bx[0])]   # a short box: its keys
+                near = [(max(k[1] - bx[3], bx[1] - k[3]), k) for k in over]
+                near = [(d, k) for d, k in near if -0.5 < d < 12]
+                if near:
+                    d0 = min(d for d, k in near)
+                    row = [k for d, k in near if d <= d0 + 2]
+                    x0, x1 = min(k[0] for k in row) + kg, max(k[2] for k in row) - kg
+                    if x1 - x0 > 1:
+                        bx = (x0, bx[1], x1, bx[3])
+                        inner = inside_of(bx)
+                        if not inner and L.get('align') not in ('left', 'right'):   # one text: in the middle of its bar
+                            L['x'] = round((x0 + x1) / 2, 4)
+                            txt = label_shapes(L, font, sbold)
+                            tb = band(L, unary_union(txt).bounds) if txt else tb
+                        if tb[0] < x0 or tb[2] > x1:
+                            log.append(f"NOTE  '{L['text']}' is longer than its box over the keys - make the gap at the "
+                                       "ends smaller, or the text smaller")
         shape = rounded_box(*bx, min(0.8, (bx[3] - bx[1]) / 3))
         if spec == 'filled':
             for M in [L] + inner:
@@ -3401,6 +3442,9 @@ def main(argv=None, preview=None):
     ap.add_argument('--art-border-width', type=float, help='thickness of the border line, mm (default 0.6)')
     ap.add_argument('--art-border-gap', type=float, help='panel edge to the border, mm (0 = automatic: 1.5, or just inside the case screws)')
     ap.add_argument('--ring-width', type=float, help='line thickness of the rings round buttons, mm (default 0.8)')
+    ap.add_argument('--box-height', type=float, help='height of every box round a text, mm (0 = from the text, the default)')
+    ap.add_argument('--box-key-ends', choices=['on', 'off'], help='a box round a text over keys ends a set gap in from its outer keys')
+    ap.add_argument('--box-key-gap', type=float, help='that gap, mm (default 1)')
     ap.add_argument('--ring-gap', type=float, help='gap between a button hole and its ring, mm (default 0.8)')
     ap.add_argument('--art-groups', help="a box round rows or columns of 3+ of the same control: on, off, or which kinds, e.g. pot,button,jack")
     ap.add_argument('--art-tabs', choices=['on', 'off'], help='a filled tab, labels cut out, for jacks on the panel edge')
@@ -3449,7 +3493,7 @@ def main(argv=None, preview=None):
                     min_web=1.0, svg=False, grow=0.0, panel_layer='User.1', check_uncut='on', copper='back',
                     artwork='off', artwork_file='',
                     labels='off', label_size=2.0, label_gap=1.5, label_pos='above', label_font='', label_bold='off', label_caps='off',
-                    extras='on', auto_art='off', art_style='', art_scale='ticks', art_rings='on', art_outputs='off', art_border='off', art_border_radius=0.0, art_border_gap=0.0, art_border_width=0.6, ring_width=0.8, ring_gap=0.8,
+                    extras='on', auto_art='off', art_style='', art_scale='ticks', art_rings='on', art_outputs='off', art_border='off', art_border_radius=0.0, art_border_gap=0.0, art_border_width=0.6, ring_width=0.8, ring_gap=0.8, box_height=0.0, box_key_ends='off', box_key_gap=1.0,
                     art_groups='off', art_tabs='off', art_title='',
                     art_maker='', title_size=5.0, title_font='', title_bold='on', title_vertical='off', title_mirror='off', knob_size=13.0, pot_sweep=300.0, scale_text=1.4)
     for k, d in defaults.items():          # explicit option > saved (with --again) > built-in default
@@ -3713,7 +3757,8 @@ def main(argv=None, preview=None):
     mk_polys, mk_knocked = mark_shapes(marks, groups, anchors, [L for L in placed if L['fid'] not in knocked], a, label_edits, outline, log)
     a._auto += mk_polys
     knocked |= mk_knocked
-    tb_polys, tb_knocked = text_boxes([L for L in placed if L['fid'] not in knocked], shown_texts, label_edits, a, groups, outline, log)
+    tb_polys, tb_knocked = text_boxes([L for L in placed if L['fid'] not in knocked], shown_texts, label_edits, a, groups, outline, log,
+                                        keys=[c['geom'].bounds for c in cutouts + manual if c.get('merge')])
     a._auto += tb_polys
     a._auto += line_shapes(lines, groups, outline, log)
     knocked |= tb_knocked
@@ -3776,7 +3821,7 @@ def main(argv=None, preview=None):
                                        **{k: getattr(a, k) for k in ('extras', 'auto_art', 'art_style', 'art_scale', 'art_rings', 'art_outputs', 'art_border',
                                                                      'art_border_radius', 'art_border_gap', 'art_border_width', 'ring_width', 'ring_gap', 'art_groups', 'art_tabs',
                                                                      'art_title', 'art_maker', 'title_size', 'title_font', 'title_bold', 'title_vertical', 'title_mirror',
-                                                                     'knob_size', 'pot_sweep', 'scale_text')})
+                                                                     'knob_size', 'pot_sweep', 'scale_text', 'box_height', 'box_key_ends', 'box_key_gap')})
 
     if preview is not None:
         preview['settings'] = settings_now()

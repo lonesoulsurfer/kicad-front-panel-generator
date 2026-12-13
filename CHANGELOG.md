@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.35.0
+
+- **Your work is saved before the first Generate.** Before, a PCB that had no panel yet kept your labels, texts, boxes and settings only until you closed the window. Now each change is saved at once. Only looking at a PCB still makes no files.
+- **One height for all boxes round text:** Artwork → Labels → **Boxes round text → Height**. Type 3 and every box is 3 mm tall. 0 makes each box fit its text.
+- **Boxes round text are the same height without a setting too.** A box now fits the height of the capitals, so a "/" or a "Q" no longer makes one box taller than the next. (Your boxes can change a little in height because of this.)
+- **Box ends over keys:** tick **Over keys → Ends** and type a gap. A box above or below a row of keys then goes from its first key to its last key, with that gap in from the outer edges. All boxes line up with their keys the same way, also a box over 4 keys. A single text is put in the middle of its box. To take in one more key, drag an end over it.
+
 ## 0.34.1
 
 - **A box round a stacked text is as wide as the same box across is tall.** Before, it was wider, because it got the room for the ends of a text on its sides. A box round a text on its side now also gets the same room as across, turned. Only letters that are wider than they are tall (some fonts) make a stacked box wider, because the box must hold them.

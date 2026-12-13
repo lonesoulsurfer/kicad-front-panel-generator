@@ -15,7 +15,7 @@ DEFAULTS = dict(margin=0.0, margin_top=0.0, margin_right=0.0, margin_bottom=0.0,
                 corner_radius=0.0, grow=0.0, svg=False, check_uncut='on', copper='back',
                 artwork='off', labels='off', label_size=2.0, label_gap=1.5, label_pos='above', label_font='', label_bold='off', label_caps='off',
                 extras='on', auto_art='off', art_style='Classic synth', art_scale='ticks', art_rings='on', art_outputs='off', art_border='off',
-                art_border_radius=0.0, art_border_gap=0.0, art_border_width=0.6, ring_width=0.8, ring_gap=0.8, art_groups='off', art_tabs='off',
+                art_border_radius=0.0, art_border_gap=0.0, art_border_width=0.6, ring_width=0.8, ring_gap=0.8, box_height=0.0, box_key_ends='off', box_key_gap=1.0, art_groups='off', art_tabs='off',
                 art_title='', art_maker='', title_size=5.0, knob_size=13.0)
 SCREW_HEADS = ['Auto (twice the hole)', 'Off', '4 · M2 pan head', '5 · M2.5 pan head', '5.6 · M3 pan head',
                '5.7 · M3 button head', '7 · M3 with washer']
@@ -37,7 +37,7 @@ MARKS = {'Circle': 'circle', 'Box': 'box', 'Triangle': 'triangle', 'Hexagon': 'h
 LINE_ENDS = {'Plain': 'none', 'Arrow at the end': 'end', 'Arrows at both ends': 'both'}
 MY_STYLE = 'My style'
 STYLE_VARS = ('labels_on', 'label_pos', 'label_gap', 'label_size', 'label_font', 'label_bold', 'label_caps', 'art_scale',
-              'knob_size', 'art_rings', 'ring_width', 'ring_gap', 'art_outputs', 'art_tabs', 'art_border', 'border_gap',
+              'knob_size', 'art_rings', 'ring_width', 'ring_gap', 'box_height', 'box_key_ends', 'box_key_gap', 'art_outputs', 'art_tabs', 'art_border', 'border_gap',
               'border_radius', 'border_width', 'title_size', 'title_dir', 'art_maker', 'line_w') + tuple('art_groups_' + k for k in GROUP_KINDS)
 TITLE_DIRS = {'Across': 'off', 'Stacked': 'stacked', 'On its side': 'on', 'On its side, reading down': 'on-mirror'}
 SCALES = {'None': 'none', 'Ticks': 'ticks', 'Numbers 0-10': 'numbers', 'Centre zero (- 0 +)': 'bipolar'}
@@ -230,6 +230,7 @@ class App(tk.Tk):
         v['art_tabs'] = tk.BooleanVar(); v['border_radius'] = tk.StringVar(value='0')
         v['border_width'] = tk.StringVar(value='0.6')
         v['border_gap'] = tk.StringVar(value='0'); v['ring_width'] = tk.StringVar(value='0.8'); v['ring_gap'] = tk.StringVar(value='0.8')
+        v['box_height'] = tk.StringVar(value='0'); v['box_key_ends'] = tk.BooleanVar(value=False); v['box_key_gap'] = tk.StringVar(value='1')
         v['art_title'] = tk.StringVar(); v['art_maker'] = tk.StringVar(); v['title_mirror'] = tk.BooleanVar()
         v['line_w'] = tk.StringVar(value='0.5')
         v['mark_kind'] = tk.StringVar(value='Circle'); v['mark_fill'] = tk.BooleanVar(); v['mark_gap'] = tk.StringVar(value='1')
@@ -534,6 +535,17 @@ class App(tk.Tk):
         c = field(f, 'Style')
         ttk.Checkbutton(c, text='Bold', variable=v['label_bold']).pack(side='left', padx=(0, 12))
         ttk.Checkbutton(c, text='ALL CAPS', variable=v['label_caps']).pack(side='left')
+        sub(s, 'Boxes round text')
+        f = self.form(s)
+        c = field(f, 'Height', 'The same for every box round a text: type 3 and all of them are 3 mm tall. 0: each box fits its '
+                               "text (the height of its capitals, so a '/' doesn't make one taller). 'Bigger on the top/bottom' "
+                               'of one box still adds to it.')
+        mm(c, 'box_height'); ttk.Label(c, text='  0 = fits the text', style='Dim.TLabel').pack(side='left')
+        c = field(f, 'Over keys', 'A box above or below a row of keys goes from its first key to its last key, with this gap in '
+                                  'from the outer edges at each end: every bar lines up with its keys the same way, and a bar '
+                                  'over 4 keys lines up as well as one over 2. Drag an end over the next key to take it in.')
+        ttk.Checkbutton(c, text='Ends', variable=v['box_key_ends']).pack(side='left')
+        mm(c, 'box_key_gap'); ttk.Label(c, text='  in from the outer keys', style='Dim.TLabel').pack(side='left')
         sub(s, 'Selected')
         self.sel_boxes, self.sel_subs = {'labels': ttk.Frame(s)}, {}
         self.sel_boxes['labels'].pack(fill='x')
@@ -1160,6 +1172,7 @@ class App(tk.Tk):
     def settings_changed(self):
         if self.loading:
             return
+        self.settings_touched = True          # you changed a setting: from now on it's saved, also before the first Generate
         self.result_is_preview = True
         if self.after_id:
             self.after_cancel(self.after_id)
@@ -1543,6 +1556,8 @@ class App(tk.Tk):
         v['border_radius'].set(f"{s['art_border_radius']:g}"); v['border_gap'].set(f"{s['art_border_gap']:g}")
         v['border_width'].set(f"{s.get('art_border_width', 0.6):g}")
         v['ring_width'].set(f"{s['ring_width']:g}"); v['ring_gap'].set(f"{s['ring_gap']:g}")
+        v['box_height'].set(f"{s.get('box_height', 0.0):g}"); v['box_key_ends'].set(s.get('box_key_ends', 'off') == 'on')
+        v['box_key_gap'].set(f"{s.get('box_key_gap', 1.0):g}")
         v['art_title'].set(s['art_title']); v['art_maker'].set(s['art_maker'])
         v['title_size'].set(f"{s['title_size']:g}"); v['knob_size'].set(f"{s['knob_size']:g}")
         v['title_dir'].set(next((k for k, x in TITLE_DIRS.items() if x == s.get('title_vertical', 'off')), 'Across'))
@@ -1591,6 +1606,7 @@ class App(tk.Tk):
     def board_changed(self):
         board = self.board.get()
         self.guides_at = None
+        self.settings_touched = False
         if getattr(self, 'measure', None) or getattr(self, 'measuring', False):
             self.end_measure()                 # a ruler belongs to the board it was drawn on
         self.show_boards()
@@ -1719,6 +1735,9 @@ class App(tk.Tk):
                      '--art-border-gap', f"{self.number('border_gap', 'border gap from the edge'):g}" if v['art_border'].get() else '0',
                      '--ring-width', f"{max(0.15, self.number('ring_width', 'ring thickness')):g}",
                      '--ring-gap', f"{self.number('ring_gap', 'ring gap'):g}",
+                     '--box-height', f"{max(0.0, self.number('box_height', 'box height')):g}",
+                     '--box-key-ends', 'on' if v['box_key_ends'].get() else 'off',
+                     '--box-key-gap', f"{self.number('box_key_gap', 'gap in from the keys'):g}",
                      '--art-groups', ','.join(groups) or 'off', '--art-tabs', 'on' if v['art_tabs'].get() else 'off',
                      '--art-title', v['art_title'].get(), '--art-maker', v['art_maker'].get(),
                      '--title-size', f'{ts:g}', '--knob-size', f'{ks:g}',
@@ -4858,10 +4877,15 @@ class App(tk.Tk):
             return
         mem_path = panel_paths(b)[1]
         mem = load_json(mem_path)
-        if not mem or mem.get('settings') == settings:
-            return               # no panel yet (saved with the first Generate), or nothing changed
+        if not mem:
+            if not getattr(self, 'settings_touched', False):
+                return           # only looked at, nothing changed yet: no files made next to your PCB
+            mem = self.new_memory()
+        if mem.get('settings') == settings:
+            return               # nothing changed
         mem['settings'] = settings
         try:
+            os.makedirs(os.path.dirname(mem_path), exist_ok=True)
             with open(mem_path, 'w', encoding='utf-8') as f:
                 json.dump(mem, f, indent=1)
         except OSError:
@@ -4875,9 +4899,7 @@ class App(tk.Tk):
         if not b:
             return
         mem_path = panel_paths(b)[1]
-        mem = load_json(mem_path)
-        if not mem:
-            return               # no panel yet: saved with the first Generate
+        mem = load_json(mem_path) or self.new_memory()     # no panel yet: start its memory file now, so nothing is lost
         mem['ignore_uncut'] = self.ui['ignore']; mem['label_edits'] = self.ui['label_edits']
         mem['texts'] = self.ui.get('texts', []); mem['art_pos'] = self.ui.get('art_pos', {}); mem['images'] = self.ui.get('images', [])
         mem['shapes'] = self.ui.get('shapes', [])
@@ -4889,10 +4911,19 @@ class App(tk.Tk):
         if self.ui.get('side') == 'back':
             mem.update(side='back', back_on=self.ui.get('back_on', []), back_off=self.ui.get('back_off', []))
         try:
+            os.makedirs(os.path.dirname(mem_path), exist_ok=True)
             with open(mem_path, 'w', encoding='utf-8') as f:
                 json.dump(mem, f, indent=1)
         except OSError:
             pass
+
+    def new_memory(self):
+        """The memory file of a design that has no panel yet: its settings now, and its name (Generate adds the rest)."""
+        mem = {'settings': dict((getattr(self, 'pv', None) or {}).get('settings') or {})}
+        nm = DESIGN_OF.get(board_key(self.board.get()), '')
+        if nm:
+            mem['design'] = nm
+        return mem
 
     def ignore_part(self, ref, fid):
         if messagebox.askyesno('Panel Generator',

@@ -59,6 +59,20 @@ def flat_layout_test():
 def run(app):
     v = app.vars
     check('demo board loads', bool(app.pv) and len(app.pv['shapes']) > 3)
+
+    # saved before the first Generate: only looking makes no files, a change is on disk straight away
+    mems = lambda: glob.glob(os.path.join(FP, '**', '*.panelgen.json'), recursive=True)
+    check('only looking at a PCB makes no files next to it', not mems())
+    app.ui['texts'] = [dict(id='keep', text='KEEP ME', x=40, y=20, size=2)]; app.persist_ui(); app.update()
+    v['label_gap'].set('2.5'); app.update(); app.update_preview(); app.update()
+    m = mems(); mem = json.load(open(m[0], encoding='utf-8')) if m else {}
+    check('an edit and a setting are saved before the first Generate',
+          [t['text'] for t in mem.get('texts', [])] == ['KEEP ME'] and str(mem.get('settings', {}).get('label_gap')) == '2.5')
+    app.board_changed(); app.update()
+    check('and they come back when the PCB opens again',
+          [t['text'] for t in app.ui['texts']] == ['KEEP ME'] and v['label_gap'].get() == '2.5')
+    app.ui['texts'] = []; v['label_gap'].set('1.5'); app.persist_ui(); app.update(); app.update_preview(); app.update()
+
     out = generate(app)
     front = os.path.join(FP, 'Front', 'Demo_Synth_panel.kicad_pcb')
     check('a new panel goes into Front Panel/Front', os.path.exists(front))
@@ -228,7 +242,21 @@ def run(app):
     bx = {b['key']: b['box'] for b in app.pv['tab_boxes'] if b['kind'] == 'textbox'}
     sb, ab = bx.get('box:text:sb'), bx.get('box:text:ab')
     check('a box round a stacked text is as wide as the same box across is tall',
-          sb is not None and ab is not None and abs((sb[2] - sb[0]) - (ab[3] - ab[1])) < 0.05)
+          sb is not None and ab is not None and -0.05 < (sb[2] - sb[0]) - (ab[3] - ab[1]) < 0.15)   # (wider only by letters wider than capitals are tall)
+    # boxes over keys: one height for all, and the ends the same gap in from the outer keys (2 keys or 4)
+    app.ui['texts'] = [dict(id='k12', text='AB', x=40.3, y=60, size=2, box='outline'),
+                       dict(id='k34', text='CDEF', x=78.4, y=60, size=2, box='outline'),
+                       dict(id='k58', text='GH', x=135.6, y=60, size=2, box='outline')]
+    app.ui['label_edits']['box:text:k58'] = dict(l=25.0, r=25.0)
+    v['box_height'].set('3'); v['box_key_ends'].set(True); v['box_key_gap'].set('1.5')
+    app.persist_ui(); app.update_preview(); app.update()
+    bx = {b['key']: b['box'] for b in app.pv['tab_boxes'] if b['kind'] == 'textbox'}
+    k12, k34, k58 = (bx.get('box:text:' + k) for k in ('k12', 'k34', 'k58'))
+    ln = lambda b: b[2] - b[0]
+    check('every box round a text is as tall as Box height', all(b and abs(b[3] - b[1] - 3) < 0.01 for b in (k12, k34, k58)))
+    check('boxes over 2 keys are the same length, and one over 4 keys is 2 key pitches longer',
+          k12 and k34 and k58 and abs(ln(k12) - ln(k34)) < 0.05 and abs(ln(k58) - ln(k12) - 2 * 19.05) < 0.4)
+    app.ui['label_edits'].pop('box:text:k58', None); v['box_height'].set('0'); v['box_key_ends'].set(False)
     app.ui['texts'] = kept; app.persist_ui(); app.update_preview(); app.update()
 
     flat_layout_test()
