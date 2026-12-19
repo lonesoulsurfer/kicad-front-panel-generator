@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.2
+
+- **Saved work that was moved is found again.** If a panel's files were moved into a folder inside its design folder (for example to keep a version), or saved under the PCB's old name (the PCB file was renamed), Panel Generator could not find them and started a new, empty panel. Now it finds the newest of them and asks to use it. It copies the work into place; the original stays where it is. To keep a version, use **Design → New…**.
+
 ## 0.35.1
 
 - **Kailh hot-swap sockets for MX switches** get the same cutout as Cherry MX switches: a 19.05 mm square for each key, joined into one slot for a row or a block of keys. Footprints with *Kailh_MX*, *Hotswap…MX* or *SW_MX_* in their name are now known.

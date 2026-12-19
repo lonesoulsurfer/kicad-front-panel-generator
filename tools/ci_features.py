@@ -259,6 +259,17 @@ def run(app):
     app.ui['label_edits'].pop('box:text:k58', None); v['box_height'].set('0'); v['box_key_ends'].set(False)
     app.ui['texts'] = kept; app.persist_ui(); app.update_preview(); app.update()
 
+    # saved work moved into a folder inside the design's folder: found, and copied back into place
+    fr = os.path.join(FP, 'Front'); keep = os.path.join(fr, '13 Dec - old version'); os.makedirs(keep, exist_ok=True)
+    app.ui['texts'] = [dict(id='lost', text='FIND ME', x=40, y=20, size=2)]; app.persist_ui(); app.update()
+    for f in glob.glob(os.path.join(fr, 'Demo_Synth_panel.*')):
+        shutil.move(f, keep)
+    app.board_changed(); app.update()
+    check('work moved into a folder inside Front is offered and brought back',
+          [t['text'] for t in app.ui['texts']] == ['FIND ME'] and os.path.exists(os.path.join(fr, 'Demo_Synth_panel.panelgen.json'))
+          and os.path.exists(os.path.join(keep, 'Demo_Synth_panel.panelgen.json')))
+    shutil.rmtree(keep); app.ui['texts'] = kept; app.persist_ui(); app.update_preview(); app.update()
+
     flat_layout_test()
     check('no error boxes', not said)
 

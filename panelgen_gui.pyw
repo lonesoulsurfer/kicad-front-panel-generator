@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Panel Generator - a window for panelgen. Double-click to run (or: py panelgen_gui.pyw [board.kicad_pcb])."""
-import contextlib, glob, io, json, math, os, re, subprocess, sys, traceback
+import contextlib, glob, io, json, math, os, re, shutil, subprocess, sys, time, traceback
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, font as tkfont
 
@@ -1615,6 +1615,8 @@ class App(tk.Tk):
         self.tidy_folder(board)
         _, mem_path = panel_paths(board)
         mem = load_json(mem_path)
+        if not mem:
+            mem = self.bring_back_lost_work(board, mem_path) or mem
         s = dict(DEFAULTS, **mem.get('settings', {}))
         self.loading = True
         try:
@@ -1639,6 +1641,56 @@ class App(tk.Tk):
         self.result_is_preview = True
         self.view = None
         self.update_preview()
+
+    def find_lost_work(self, mem_path):
+        """Saved work for this design that isn't where Panel Generator looks: moved into a folder inside the design's
+        folder, or saved under the PCB's old name (the PCB file was renamed). Newest first."""
+        d = os.path.dirname(mem_path)
+        if not os.path.isdir(d):
+            return []
+        design = DESIGN_OF.get(board_key(self.board.get()), '') or None
+        found = []
+        for root, dirs, files in os.walk(d):
+            dirs[:] = [x for x in dirs if x not in ('Backups', 'Inkscape', 'Gerbers', 'Deleted designs')
+                       and not x.endswith('-backups') and root.count(os.sep) - d.count(os.sep) < 3]
+            for f in files:
+                p = os.path.join(root, f)
+                if not f.endswith('_panel.panelgen.json') or os.path.normcase(p) == os.path.normcase(mem_path):
+                    continue
+                m = load_json(p)
+                if m.get('settings') and (m.get('design') or None) == design and m.get('side') != 'back':
+                    found.append((os.path.getmtime(p), p, m))
+        return [(p, m) for _, p, m in sorted(found, reverse=True)]
+
+    def bring_back_lost_work(self, board, mem_path):
+        """No saved work where it should be, but some nearby: offer to copy it into place (the original stays)."""
+        declined = self.cfg.setdefault('lost_work_declined', [])
+        cands = [(p, m) for p, m in self.find_lost_work(mem_path) if os.path.normcase(p) not in declined]
+        if not cands:
+            return None
+        p, m = cands[0]
+        rel = os.path.relpath(p, os.path.dirname(os.path.dirname(mem_path)))
+        when = time.strftime('%d %b %Y %H:%M', time.localtime(os.path.getmtime(p)))
+        more = f"\n\n({len(cands) - 1} older one{'s' if len(cands) > 2 else ''} also found: this is the newest.)" if len(cands) > 1 else ''
+        if not messagebox.askyesno('Panel Generator',
+                                   f"This panel has no saved work where Panel Generator looks for it, but there is some here:\n\n"
+                                   f"Front Panel\\{rel}\nsaved {when}, {len(m.get('texts', []))} texts, "
+                                   f"{len(m.get('label_edits', {}))} label changes{more}\n\n"
+                                   "Use it? Panel Generator copies it into place; the original stays where it is.\n\n"
+                                   "(Files moved into another folder, or saved under the PCB's old name, can't be found. To "
+                                   "keep a version, use Design → New… instead.)", parent=self):
+            declined.append(os.path.normcase(p)); self.save_cfg()
+            return None
+        try:
+            os.makedirs(os.path.dirname(mem_path), exist_ok=True)
+            shutil.copy2(p, mem_path)
+            src_pcb, dst_pcb = p[:-len('.panelgen.json')] + '.kicad_pcb', mem_path[:-len('.panelgen.json')] + '.kicad_pcb'
+            if os.path.exists(src_pcb) and not os.path.exists(dst_pcb):
+                shutil.copy2(src_pcb, dst_pcb)
+        except OSError as e:
+            messagebox.showerror('Panel Generator', f"Couldn't copy it:\n\n{e}", parent=self)
+            return None
+        return load_json(mem_path)
 
     def fill_restore(self, mem=None):
         if mem is None:
