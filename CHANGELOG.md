@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.35.1
+
+- **Kailh hot-swap sockets for MX switches** get the same cutout as Cherry MX switches: a 19.05 mm square for each key, joined into one slot for a row or a block of keys. Footprints with *Kailh_MX*, *Hotswap…MX* or *SW_MX_* in their name are now known.
+
 ## 0.35.0
 
 - **Your work is saved before the first Generate.** Before, a PCB that had no panel yet kept your labels, texts, boxes and settings only until you closed the window. Now each change is saved at once. Only looking at a PCB still makes no files.
