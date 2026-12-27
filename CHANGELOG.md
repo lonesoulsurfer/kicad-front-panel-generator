@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.36.0
+
+- **This PCB is the panel:** Panel tab → **Panel type → This PCB is the panel**. For a board that is itself the front (a watch face, a keypad with its switches on it). Panel Generator then:
+  - keeps the PCB's edge and every cutout inside it (a screen window, slots, holes) exactly as they are, and adds no holes for parts;
+  - shows the bare pads and the tracks in the preview, so you can put the artwork round them;
+  - keeps all artwork 0.2 mm off bare pads, and warns when a text is over one;
+  - makes the panel file as a copy of your PCB with the artwork added. Your PCB itself is not changed. Change copper and parts in your PCB, then generate again.
+
 ## 0.35.2
 
 - **Saved work that was moved is found again.** If a panel's files were moved into a folder inside its design folder (for example to keep a version), or saved under the PCB's old name (the PCB file was renamed), Panel Generator could not find them and started a new, empty panel. Now it finds the newest of them and asks to use it. It copies the work into place; the original stays where it is. To keep a version, use **Design → New…**.

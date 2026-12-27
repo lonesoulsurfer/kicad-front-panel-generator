@@ -81,6 +81,7 @@ The [Instructable](https://www.instructables.com/Front-Panel-Generator-for-KiCad
 - **Artwork from Inkscape:** Panel Generator makes a 1:1 Inkscape file with the holes in red. Black prints, white cuts out.
 - **Measure:** a ruler that snaps to holes, edges and labels. Click its figure to move an item to an exact distance.
 - **Several designs for one PCB:** under **Design**, click **New…** to try another look. The first design stays as it was.
+- **A PCB that is itself the panel** (a watch face, a keypad): **Panel type → This PCB is the panel** keeps its edge, cutouts, pads and tracks, and adds only your artwork.
 - **Back panels:** **New… → A back panel** makes a panel that covers the back of the PCB, with the same size and screw holes. You see it from behind; fit it with the printed side out.
 - **Changes in KiCad are kept:** holes that you delete or change in the panel file, and text or drawings that you add on F.Silkscreen. The preview shows them, and Result checks them.
 - **Checks:** material too thin near holes and edges, holes on top of each other, artwork under screw heads, and parts in the Eurorack rail areas.

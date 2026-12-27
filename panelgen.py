@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.35.2"
+VERSION = "0.36.0"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -589,6 +589,59 @@ def edge_shapes(items, prefix, to_world=lambda x, y: (x, y), layer='Edge.Cuts', 
         for n, p in enumerate(polygonize(unary_union(segs))):
             shapes.append((p, None, f'{tag}#{n}' if tag else None))
     return shapes if detail else [g for g, _, _ in shapes]
+
+# ---------------------------------------------------------------- a PCB that is itself the panel
+def board_shape(tree):
+    """The PCB's own shape from Edge.Cuts: its outside edge, and the cutouts inside it (a screen window, strap slots,
+    holes), largest first. Returns (outside polygon, [inside polygons])."""
+    loops = sorted(edge_shapes(tree, 'gr_'), key=lambda g: -g.area)
+    if not loops:
+        return None, []
+    outer = Polygon(loops[0].exterior)          # (lines and arcs give the outside with the cutouts as holes in it)
+    return outer, [g for g in loops[1:] if outer.contains(g.representative_point())]
+
+def pad_shapes(tree, side='F'):
+    """Copper pads that are bare on one side of the board (in a mask opening): silkscreen must stay off them."""
+    out = []
+    for node in kids(tree, 'footprint'):
+        fp = footprint(node)
+        for p in kids(node, 'pad'):
+            lays = kid(p, 'layers') or []
+            lays = [str(v) for v in lays[1:]]
+            if not any(l in (f'{side}.Mask', '*.Mask', 'F&B.Mask') for l in lays):
+                continue
+            at = kid(p, 'at'); sz = kid(p, 'size')
+            if not at or not sz:
+                continue
+            ang = at[3] if len(at) > 3 and isinstance(at[3], float) else fp.angle
+            w, h = sz[1], sz[2]
+            shp = str(p[3]) if len(p) > 3 else 'rect'
+            cx, cy = fp.world(at[1], at[2])
+            if shp == 'circle':
+                g = Point(cx, cy).buffer(w / 2, quad_segs=16)
+            elif shp == 'oval':
+                r = min(w, h) / 2; dx, dy = (w / 2 - r, 0) if w >= h else (0, h / 2 - r)
+                (ax, ay), (bx, by) = rot(-dx, -dy, ang), rot(dx, dy, ang)
+                g = LineString([(cx + ax, cy + ay), (cx + bx, cy + by)]).buffer(r, quad_segs=16)
+            else:
+                g = Polygon([(cx + x, cy + y) for x, y in (rot(-w / 2, -h / 2, ang), rot(w / 2, -h / 2, ang),
+                                                            rot(w / 2, h / 2, ang), rot(-w / 2, h / 2, ang))])
+            out.append(g)
+    return out
+
+def track_shapes(tree, side='F'):
+    """Copper tracks on one side, for the preview only (they're under the solder mask, so print can go over them)."""
+    out = []
+    for g in kids(tree, 'segment'):
+        lay = kid(g, 'layer'); w = kid(g, 'width')
+        if lay and lay[1] == f'{side}.Cu' and w:
+            st, en = kid(g, 'start'), kid(g, 'end')
+            out.append(LineString([tuple(st[1:3]), tuple(en[1:3])]).buffer(w[1] / 2, quad_segs=4))
+    for g in kids(tree, 'via'):
+        at, sz = kid(g, 'at'), kid(g, 'size')
+        if at and sz:
+            out.append(Point(at[1], at[2]).buffer(sz[1] / 2, quad_segs=8))
+    return out
 
 # ---------------------------------------------------------------- hand-placed panel items
 PRINT_LAYER = 'F.SilkS'
@@ -1311,6 +1364,9 @@ def fill_preview(pv, groups, outline, panel_box, a, log, problems, eurorack, pcb
                 mark(i, 'error'); mark(j, 'error')
             elif gi.distance(gj) < a.min_web - 1e-6:
                 mark(i, 'warn'); mark(j, 'warn')
+    for i, g in enumerate(groups):             # a PCB that is the panel: its own cutouts are as you made them
+        if str(g.get('key') or '').startswith('board:'):
+            status[i] = 'ok'
     pv.update(outline=outline, panel_box=panel_box, pcb_box=pcb_box, eurorack=eurorack, rail=ER_RAIL,
               rail_bad=rail_bad, uncut=list(uncut), log=list(log), problems=problems, label_font=a.label_font,
               label_bold=a.label_bold == 'on', **extra,
@@ -3397,6 +3453,8 @@ def main(argv=None, preview=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('pcb', help='synth .kicad_pcb to read')
     ap.add_argument('-o', '--out', help="panel .kicad_pcb to write (default: 'Front Panel' folder next to the PCB)")
+    ap.add_argument('--panel-type', choices=['separate', 'pcb'],
+                    help="separate: a new panel board over your PCB (the default); pcb: your PCB is the panel - only artwork is added")
     ap.add_argument('--design', default='', help="which of the PCB's panel designs (default: the first one, Front)")
     ap.add_argument('--rules', default=os.path.join(APP_DIR, 'panel_rules.json'))
     ap.add_argument('--margin', type=float, help='extra panel beyond the PCB outline on every side, mm (default 0: panel = PCB outline)')
@@ -3489,7 +3547,7 @@ def main(argv=None, preview=None):
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
     mem_path = re.sub(r'\.kicad_pcb$', '', out_path) + '.panelgen.json'
     saved = load_memory(mem_path).get('settings', {}) if a.again else {}
-    defaults = dict(margin=0.0, corner_radius=0.0, screw_dia=2.2, screw_inset=3.5, screw_slot=0.0, rail_slot=0.0, screws='none', screw_head='auto',
+    defaults = dict(panel_type='separate', margin=0.0, corner_radius=0.0, screw_dia=2.2, screw_inset=3.5, screw_slot=0.0, rail_slot=0.0, screws='none', screw_head='auto',
                     min_web=1.0, svg=False, grow=0.0, panel_layer='User.1', check_uncut='on', copper='back',
                     artwork='off', artwork_file='',
                     labels='off', label_size=2.0, label_gap=1.5, label_pos='above', label_font='', label_bold='off', label_caps='off',
@@ -3532,6 +3590,10 @@ def main(argv=None, preview=None):
     m = {s: getattr(a, f'margin_{s}') if getattr(a, f'margin_{s}') is not None else a.margin
          for s in ('top', 'right', 'bottom', 'left')}
     tpl, hp = eurorack_template(pcb)
+    a._is_pcb = a.panel_type == 'pcb' and not tpl
+    if a._is_pcb:                             # your PCB is the panel: its own size and edge, printed on its front
+        m = dict(top=0.0, right=0.0, bottom=0.0, left=0.0)
+        a._back, a.screws = False, 'none'
     if a._back and tpl:
         log.append("NOTE  a back panel isn't made for a Eurorack module - this design is made as a front panel")
         a._back = False
@@ -3561,7 +3623,7 @@ def main(argv=None, preview=None):
         log.append(f"pcb   {bx2-bx1:.2f} x {by2-by1:.2f} mm")
         log.append(f"panel {x2-x1:.2f} x {y2-y1:.2f} mm  (margins T{m['top']} R{m['right']} B{m['bottom']} L{m['left']})")
         # the panel's corners come from Corner radius, not from the PCB: say so when the PCB's own corners differ
-        pr = pcb_corner_radius(pcb, (bx1, by1, bx2, by2))
+        pr = None if a.panel_type == 'pcb' else pcb_corner_radius(pcb, (bx1, by1, bx2, by2))
         if pr:
             same = len(set(m[k] for k in ('top', 'right', 'bottom', 'left'))) == 1
             want = pr + m['top'] if same else None             # even margins: the PCB's curve, the margin further out
@@ -3573,14 +3635,27 @@ def main(argv=None, preview=None):
     outline = box(x1, y1, x2, y2)
     if a.corner_radius > 0:
         outline = outline.buffer(-a.corner_radius).buffer(a.corner_radius, quad_segs=32)
+    board_holes = []
+    if a._is_pcb:
+        own, board_holes = board_shape(pcb)
+        if own is not None:
+            outline = own
+        log.append(f"pcb is the panel: its own edge and {len(board_holes)} cutout{'s' if len(board_holes) != 1 else ''} are kept as they "
+                   "are, no holes are added for parts, and only artwork is added (on F.SilkS, kept off bare pads)")
+        if a.labels == 'on':
+            log.append("NOTE  labels from the PCB need holes to sit next to, so there are none here - add your own texts instead")
 
-    cutouts = collect_cutouts(pcb, cfg, log)
-    cutouts = drop_markers(cutouts + drawn_cutouts(pcb, a.panel_layer, log), log, a.panel_layer)
+    if a._is_pcb:
+        cutouts = [{'id': f'board{n}', 'key': f'board:{n}', 'ref': 'PCB cutout', 'rule': 'PCB cutout', 'merge': False,
+                    'geom': g, 'circle': None, 'board': True} for n, g in enumerate(board_holes)]
+    else:
+        cutouts = collect_cutouts(pcb, cfg, log)
+        cutouts = drop_markers(cutouts + drawn_cutouts(pcb, a.panel_layer, log), log, a.panel_layer)
     a._back_hidden = []
     if a._back:
         cutouts, a._back_hidden = back_cutouts(cutouts, a._pcb_box, back_on, back_off, log)
     uncut = []
-    if a.check_uncut == 'on' and not a._back:      # a back panel leaves the parts off on purpose
+    if a.check_uncut == 'on' and not a._back and not a._is_pcb:      # a back panel leaves the parts off on purpose
         parts_without_cutouts(pcb, cutouts, tpl, log, uncut, ignore_uncut, cfg.get('_none_ids', set()))
 
     # case screws
@@ -3671,7 +3746,11 @@ def main(argv=None, preview=None):
     if fresh and os.path.exists(out_path):
         log.append("NOTE  started again from the PCB: parts and cutouts placed in the panel file in KiCad are left out"
                    + (" - the old panel file is kept as a backup when you generate" if preview is not None else ""))
-    if os.path.exists(out_path) and not fresh:
+    if os.path.exists(out_path) and not fresh and a._is_pcb:
+        t, tree = read_board(out_path)               # only your text and labels moved or retyped in KiCad are taken back
+        label_changes_in_panel(tree, memory, label_edits, log)
+        text_changes_in_panel(tree, memory, texts, log)
+    elif os.path.exists(out_path) and not fresh:
         t, tree = read_board(out_path)
         live = [c for c in cutouts if c['key'] not in {k for v in suppressed.values() for k in v['member_keys']}]
         trial, _ = merge_and_check(live, outline, a.min_web, [])
@@ -3710,6 +3789,9 @@ def main(argv=None, preview=None):
         kept_tree = parse(existing_text + ')')
         manual = manual_cutouts(kept_tree, names)
         a._print_items = kicad_print_items(kept_tree)
+    if a._is_pcb:
+        existing_text, manual = None, []            # the panel is your PCB as it is now, with the artwork added
+        a._print_items = kicad_print_items(pcb)
 
     # a hole you added here and then deleted in KiCad is simply gone (nothing to bring back)
     for k in [k for k, v in suppressed.items() if all(str(m).startswith('add:') for m in v['member_keys'])]:
@@ -3743,7 +3825,7 @@ def main(argv=None, preview=None):
         problems += sum(1 for l in log[n0:] if l.startswith('WARN'))
         log.append(f"labels {len(placed)} on the silkscreen ({sum(1 for r in label_rows if r['hide'])} hidden, "
                    f"{sum(1 for r in label_rows if not r['hide'] and not r['text'].strip())} with no text)")
-    a._markers = [] if a._back else part_markers(pcb, set(cfg.get('_none_ids', set())) | set(ignore_uncut), outline)
+    a._markers = [] if a._back or a._is_pcb else part_markers(pcb, set(cfg.get('_none_ids', set())) | set(ignore_uncut), outline)
     a._auto, knocked, a._art_items, a._knock_boxes, a._tab_boxes = [], set(), [], {}, []
     a._gone_boxes = []
     if a.auto_art == 'on':
@@ -3799,6 +3881,20 @@ def main(argv=None, preview=None):
     art = art + a._auto
     if shown_images:
         art = art + image_items(shown_images, pictures_dir(out_path), outline, groups, log)
+    pads = pad_shapes(pcb) if a._is_pcb else []
+    if pads and (art or placed):
+        bare = unary_union(pads).buffer(0.2)                  # 0.2 mm between print and a bare pad
+        cut = []
+        for p in art:
+            q = p.difference(bare) if p.intersects(bare) else p
+            for r in (q.geoms if hasattr(q, 'geoms') else [q]):
+                if r.geom_type == 'Polygon' and r.area > 0.01:
+                    cut += fracture(r) if r.interiors else [r]
+        art = cut
+        over = [L['text'] for L in placed if box(*label_rect(L)).intersects(bare)]
+        if over:
+            log.append(f"WARN  {', '.join(over)} is over a bare pad - move it, or it is not printed there")
+            problems += 1
     keep_res = check_keepouts(screw_keepouts(groups, a), placed, art, log)
     problems += sum(1 for _, bad in keep_res if bad)
     problems += check_print_items(a._print_items, groups, outline, screw_keepouts(groups, a), log)
@@ -3811,7 +3907,7 @@ def main(argv=None, preview=None):
             shutil.copyfile(svg_path, artwork_path_for(out_path))
     def settings_now():
         """Every setting, as saved in the panel's memory file (and given to the window with each preview)."""
-        return dict(margin=a.margin, **{f'margin_{k}': v for k, v in m.items()},
+        return dict(panel_type=a.panel_type, margin=a.margin, **{f'margin_{k}': v for k, v in m.items()},
                                        screws=a.screws, screw_dia=a.screw_dia, screw_inset=a.screw_inset, screw_head=a.screw_head, screw_slot=a.screw_slot, rail_slot=a.rail_slot,
                                        corner_radius=a.corner_radius, grow=a.grow, min_web=a.min_web,
                                        panel_layer=a.panel_layer, svg=bool(a.svg), check_uncut=a.check_uncut, copper=a.copper,
@@ -3838,6 +3934,7 @@ def main(argv=None, preview=None):
                      added=[dict(s, box=list(c['geom'].bounds), ref=c['ref']) for s in added
                             for c in cutouts if c['key'] == f"add:{s['id']}"],
                      keepouts=[dict(geom=k, bad=bad) for k, bad in keep_res],
+                     pads=pads, tracks=track_shapes(pcb) if a._is_pcb else [], is_pcb=a._is_pcb,
                      knocked=[dict(fid=f, **v) for f, v in a._knock_boxes.items()], tab_boxes=a._tab_boxes, gone_boxes=a._gone_boxes,
                      lines=[dict(i, box=i['_box']) for i in lines if '_box' in i],
                      images=[dict(id=i['id'], box=i['_box'], w=i['w'], invert=i.get('invert', False), rot=i.get('rot', 0))
@@ -3845,27 +3942,33 @@ def main(argv=None, preview=None):
         return 1 if any(l.startswith('ERROR') for l in log) else 0
 
     uuids, items, generated = [], [], {}
-    items += outline_items(x1, y1, x2, y2, a.corner_radius, uuids)
+    if not a._is_pcb:
+        items += outline_items(x1, y1, x2, y2, a.corner_radius, uuids)
     outline_ids = list(uuids)
-    for g in shapes:
+    for g in ([] if a._is_pcb else shapes):
         start = len(uuids)
         items += emit_geom(g, uuids)
         generated[g['key']] = dict(describe(g), uuids=uuids[start:])
     items += label_items(placed, a, uuids, log)
     items += artwork_items(art, uuids)
-    if a.copper == 'back':
+    if a.copper == 'back' and not a._is_pcb:
         items += copper_items(outline, groups, uuids, log)
     # guides only, never manufactured: parts with no hole (an edge jack, a module), User.2 drawings, part sizes
     guides = [(m['geom'], m.get('text') or '') for m in getattr(a, '_markers', [])]
     guides += body_guides(ui.get('bodies', mem0.get('bodies', [])), groups, anchors)
-    if guides:
+    if guides and not a._is_pcb:
         layer = guide_layer(existing_text or header_from(pcb_text, pcb))
         items += guide_items(guides, layer, uuids)
         log.append(f"guide {len(guides)} marker{'s' if len(guides) > 1 else ''} on {layer} (dashed outlines: not cut, not printed)")
     group = (f'\t(group "{GROUP_NAME}" (uuid "{stable_uuid("group")}") (members '
              + ' '.join(f'"{u}"' for u in uuids) + '))')
 
-    if existing_text:
+    if a._is_pcb:
+        base, _ = strip_generated(pcb_text, pcb)
+        text = base + '\n'.join(items) + '\n' + group + '\n)\n'
+        log.append(f"{'update' if os.path.exists(out_path) else 'new  '} {out_path}: a copy of your PCB with the artwork added "
+                   "(change copper and parts in your PCB, then generate again)")
+    elif existing_text:
         text = existing_text + '\n'.join(items) + '\n' + group + '\n)\n'
         log.append(f"update {out_path}: replaced {removed} generated items, kept {len(manual)} hand-placed cutouts")
     else:

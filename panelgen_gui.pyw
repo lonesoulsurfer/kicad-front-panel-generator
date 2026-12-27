@@ -10,7 +10,7 @@ if getattr(sys, 'frozen', False) and HERE.endswith(os.path.join('.app', 'Content
     HERE = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))     # a Mac app: the folder the app is in
 CONFIG = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'panelgen', 'gui.json')
 
-DEFAULTS = dict(margin=0.0, margin_top=0.0, margin_right=0.0, margin_bottom=0.0, margin_left=0.0,
+DEFAULTS = dict(panel_type='separate', margin=0.0, margin_top=0.0, margin_right=0.0, margin_bottom=0.0, margin_left=0.0,
                 screws='none', screw_dia=2.2, screw_inset=3.5, screw_slot=0.0, rail_slot=0.0, screw_head='auto',
                 corner_radius=0.0, grow=0.0, svg=False, check_uncut='on', copper='back',
                 artwork='off', labels='off', label_size=2.0, label_gap=1.5, label_pos='above', label_font='', label_bold='off', label_caps='off',
@@ -209,6 +209,7 @@ class App(tk.Tk):
         v = self.vars = {}
         v['margin'] = tk.StringVar(value='0')
         v['per_side'] = tk.BooleanVar()
+        v['panel_type'] = tk.StringVar(value='separate')
         for s in ('top', 'right', 'bottom', 'left'):
             v[s] = tk.StringVar(value='0')
         v['screws'] = tk.StringVar(value='none')
@@ -389,6 +390,12 @@ class App(tk.Tk):
         # size (fit to PCB)
         s = self.section('size', 'Size and shape', 'The panel starts the same size as your PCB.')
         f = self.form(s)
+        c = field(f, 'Panel type', 'A separate panel: a new board with holes for your parts, fitted over your PCB. '
+                                   'This PCB is the panel: your PCB is the front (a watch face, a keypad with switches on it) - '
+                                   'its edge, cutouts, pads and tracks stay exactly as they are, and only artwork is added. '
+                                   'The panel file is then a copy of your PCB with the artwork on it.')
+        for val, txt in (('separate', 'A separate panel'), ('pcb', 'This PCB is the panel')):
+            ttk.Radiobutton(c, text=txt, value=val, variable=v['panel_type'], command=self.refresh_states).pack(side='left', padx=(0, 10))
         c = field(f, 'Extra round the PCB', 'Extra panel on every side, e.g. 10 mm to leave room for a case or wired jacks. '
                                             '0 = the same size as the PCB.')
         self.w_margin = mm(c, 'margin')
@@ -1001,9 +1008,10 @@ class App(tk.Tk):
         en(self.w_bradius, v['art_border'].get()); en(self.w_bwidth, v['art_border'].get()); en(self.w_bgap, v['art_border'].get())
         en(self.w_ringw, v['art_rings'].get()); en(self.w_ringg, v['art_rings'].get())
         self.art_state()
-        en(self.w_margin, not v['per_side'].get())
+        pcbp = v['panel_type'].get() == 'pcb'          # your PCB is the panel: its own size, edge and holes
+        en(self.w_margin, not v['per_side'].get() and not pcbp); en(self.w_per, not pcbp)
         self.show_folds()
-        on = v['screws'].get() != 'none'
+        on = v['screws'].get() != 'none' and not pcbp
         for w in (self.w_dia, self.w_inset, self.w_cround, self.w_cslot):
             en(w, on)
         en(self.w_slot, on and v['case_shape'].get() == 'slot')
@@ -1524,6 +1532,7 @@ class App(tk.Tk):
     def set_vars(self, s):
         """Every setting on the left, from a panel's saved settings (or the bare defaults)."""
         v = self.vars
+        v['panel_type'].set(s.get('panel_type', 'separate'))
         sides = [s['margin_top'], s['margin_right'], s['margin_bottom'], s['margin_left']]
         v['per_side'].set(len(set(sides)) > 1)
         v['margin'].set(f"{max(sides):g}")
@@ -1738,7 +1747,7 @@ class App(tk.Tk):
             raise ValueError('Choose your PCB first (Browse…)')
         if not os.path.exists(board):
             raise ValueError(f"Can't find {board}")
-        args = [board]
+        args = [board, '--panel-type', v['panel_type'].get()]
         if DESIGN_OF.get(board_key(board)):
             args += ['--design', DESIGN_OF[board_key(board)]]
         if self.mode == 'eurorack':      # size and holes are standard
@@ -1935,6 +1944,13 @@ class App(tk.Tk):
                 c.create_rectangle(X(x1), Y(a), X(x2), Y(b), fill=C_RAIL, stipple='gray25', outline='')
             c.create_text(X((x1 + x2) / 2), Y(y1 + r / 2), text='RAIL', fill='#dfe5ea', font=self.f_small)
             c.create_text(X((x1 + x2) / 2), Y(y2 - r / 2), text='RAIL', fill='#dfe5ea', font=self.f_small)
+        if pv.get('is_pcb'):                      # your PCB is the panel: its copper, so the artwork can go round it
+            for g in pv.get('tracks', []):
+                poly(g, fill='#55606e', outline='')
+            for g in pv.get('pads', []):
+                for i in poly(g, fill='#c9a227', outline=''):
+                    c.tag_bind(i, '<Enter>', lambda e: self.hover.config(text='bare pad  ·  nothing is printed on it (0.2 mm round it)'))
+                    c.tag_bind(i, '<Leave>', lambda e: self.hover.config(text='Hover over a cutout to see what it is.'))
         # Tk polygons can't have holes: draw each shape, then its holes (the middle of an O, the inside of a ring) in
         # the panel colour. Biggest first, so a letter inside a ring's hole is drawn after the hole.
         for g in sorted(pv.get('artwork', []), key=lambda g: -g.envelope.area):

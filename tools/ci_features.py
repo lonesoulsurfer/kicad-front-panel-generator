@@ -270,6 +270,19 @@ def run(app):
           and os.path.exists(os.path.join(keep, 'Demo_Synth_panel.panelgen.json')))
     shutil.rmtree(keep); app.ui['texts'] = kept; app.persist_ui(); app.update_preview(); app.update()
 
+    # a PCB that is itself the panel: no holes for parts, the PCB kept whole in the copy, artwork added
+    v['panel_type'].set('pcb'); app.ui['texts'] = [dict(id='pp', text='ON THE PCB', x=60, y=20, size=2)]
+    app.persist_ui(); app.update_preview(); app.update()
+    check('this PCB is the panel: no holes are made for its parts',
+          app.pv.get('is_pcb') and not [s_ for s_ in app.pv['shapes'] if not str(s_.get('key')).startswith('board:')])
+    generate(app)
+    src = open(os.path.join(work, 'synth', 'Demo_Synth.kicad_pcb'), encoding='utf-8').read()
+    cp = open(os.path.join(FP, 'Front', 'Demo_Synth_panel.kicad_pcb'), encoding='utf-8').read()
+    check('…and the panel file is the whole PCB with the artwork added',
+          all(src[a_:b_] in cp for a_, b_ in P.top_level_spans(src)) and 'ON THE PCB' in cp)
+    v['panel_type'].set('separate'); app.ui['texts'] = kept; app.persist_ui(); app.update_preview(); app.update()
+    generate(app)
+
     flat_layout_test()
     check('no error boxes', not said)
 
