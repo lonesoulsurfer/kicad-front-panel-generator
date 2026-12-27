@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.36.1"
+VERSION = "0.36.2"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -628,6 +628,49 @@ def pad_shapes(tree, side='F'):
                                                             rot(w / 2, h / 2, ang), rot(-w / 2, h / 2, ang))])
             out.append(g)
     return out
+
+def mask_shapes(tree, side='F'):
+    """Shapes drawn on the solder mask layer (lines, arcs, rectangles, circles, polygons, text): openings in the mask,
+    so bare copper (gold) where there is copper under them - a ring round a screen, arrows, text in copper. Silkscreen
+    must stay off them too."""
+    out, lay = [], f'{side}.Mask'
+    for g in tree:
+        if not (isinstance(g, list) and g and str(g[0]).startswith('gr_')):
+            continue
+        l_ = kid(g, 'layer')
+        if not l_ or l_[1] != lay:
+            continue
+        kind = str(g[0])[3:]
+        st = kid(g, 'stroke'); w = kid(st, 'width') if st else kid(g, 'width')
+        w = float(w[1]) if w and isinstance(w[1], float) else 0.0
+        fill = kid(g, 'fill'); filled = bool(fill) and str(fill[1]) in ('yes', 'solid')
+        try:
+            if kind == 'line':
+                out.append(LineString([tuple(kid(g, 'start')[1:3]), tuple(kid(g, 'end')[1:3])]).buffer(max(w, 0.05) / 2, cap_style=1))
+            elif kind == 'arc':
+                pts = arc_points(tuple(kid(g, 'start')[1:3]), tuple(kid(g, 'mid')[1:3]), tuple(kid(g, 'end')[1:3]))
+                out.append(LineString(pts).buffer(max(w, 0.05) / 2, cap_style=1))
+            elif kind in ('rect', 'poly', 'circle'):
+                if kind == 'rect':
+                    (x1, y1), (x2, y2) = kid(g, 'start')[1:3], kid(g, 'end')[1:3]
+                    shp = box(min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+                elif kind == 'poly':
+                    shp = Polygon([(p[1], p[2]) for p in kid(g, 'pts')[1:] if p[0] == 'xy'])
+                else:
+                    cx, cy = kid(g, 'center')[1:3]; ex, ey = kid(g, 'end')[1:3]
+                    shp = Point(cx, cy).buffer(math.hypot(ex - cx, ey - cy), quad_segs=32)
+                out.append(shp.buffer(w / 2) if filled else shp.exterior.buffer(max(w, 0.05) / 2))
+            elif kind == 'text':
+                at = kid(g, 'at'); eff = kid(g, 'effects'); fnt = kid(eff, 'font') if eff else None
+                sz = kid(fnt, 'size') if fnt else None; th = kid(fnt, 'thickness') if fnt else None
+                h = float(sz[2]) if sz else 1.0
+                ang = at[3] if len(at) > 3 and isinstance(at[3], float) else 0.0
+                for q in text_shapes(str(g[1]), 0, 0, h):
+                    q = affinity.rotate(q, -ang, origin=(0, 0))
+                    out.append(shapely_translate(q, at[1], at[2]).buffer((float(th[1]) if th else 0.15) / 2))
+        except (TypeError, IndexError, ValueError):
+            continue
+    return [q for q in out if not q.is_empty]
 
 def track_shapes(tree, side='F'):
     """Copper tracks on one side, for the preview only (they're under the solder mask, so print can go over them)."""
@@ -3895,7 +3938,7 @@ def main(argv=None, preview=None):
     art = art + a._auto
     if shown_images:
         art = art + image_items(shown_images, pictures_dir(out_path), outline, groups, log)
-    pads = pad_shapes(pcb) if a._is_pcb else []
+    pads = pad_shapes(pcb) + mask_shapes(pcb) if a._is_pcb else []
     if pads and (art or placed):
         bare = unary_union(pads).buffer(0.2)                  # 0.2 mm between print and a bare pad
         cut = []
@@ -3907,7 +3950,7 @@ def main(argv=None, preview=None):
         art = cut
         over = [L['text'] for L in placed if box(*label_rect(L)).intersects(bare)]
         if over:
-            log.append(f"WARN  {', '.join(over)} is over a bare pad - move it, or it is not printed there")
+            log.append(f"WARN  {', '.join(over)} is over bare copper (a pad, or a shape on F.Mask) - move it, or it is not printed there")
             problems += 1
     keep_res = check_keepouts(screw_keepouts(groups, a), placed, art, log)
     problems += sum(1 for _, bad in keep_res if bad)

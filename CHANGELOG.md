@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.36.2
+
+- **Bare copper drawn on F.Mask is shown and kept clear** when the PCB is the panel: a gold ring round a screen, arrows or text made from copper with a mask opening over it. The preview shows it in gold with the pads, and artwork stays 0.2 mm off it, as it does off pads. (Text on F.Mask is shown in a plain font, close to KiCad's own.)
+
 ## 0.36.1
 
 - **A marker in the middle of each part** when the PCB is the panel: a small blue target on each part on the front (a switch), so you can line up text with it. Text snaps to its middle. It is a guide only: it is not printed and not in the panel file. Right-click a marker → **Hide this marker**; right-click the panel → **Show hidden markers** brings them back.

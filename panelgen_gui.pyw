@@ -1949,7 +1949,7 @@ class App(tk.Tk):
                 poly(g, fill='#55606e', outline='')
             for g in pv.get('pads', []):
                 for i in poly(g, fill='#c9a227', outline=''):
-                    c.tag_bind(i, '<Enter>', lambda e: self.hover.config(text='bare pad  ·  nothing is printed on it (0.2 mm round it)'))
+                    c.tag_bind(i, '<Enter>', lambda e: self.hover.config(text='bare copper (a pad, or a shape on F.Mask)  ·  nothing is printed on it or 0.2 mm round it'))
                     c.tag_bind(i, '<Leave>', lambda e: self.hover.config(text='Hover over a cutout to see what it is.'))
         # Tk polygons can't have holes: draw each shape, then its holes (the middle of an O, the inside of a ring) in
         # the panel colour. Biggest first, so a letter inside a ring's hole is drawn after the hole.
