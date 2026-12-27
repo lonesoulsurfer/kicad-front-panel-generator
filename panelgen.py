@@ -38,7 +38,7 @@ from shapely.ops import unary_union
 from shapely import affinity
 
 GROUP_NAME = "panelgen"
-VERSION = "0.36.0"
+VERSION = "0.36.1"
 
 # ---------------------------------------------------------------- s-expressions
 class Sym(str):
@@ -1162,6 +1162,20 @@ def part_markers(pcb, ids, outline):
             name = guess_label(fp)[0]
             out.append(dict(geom=g, text=fp.ref + (f' {name}' if name else ''), at=(fp.x, fp.y), fid=fp.uuid, ref=fp.ref))
     return [m for m in out if m['geom'].intersects(outline.buffer(5))]
+
+def centre_markers(pcb, edits, outline):
+    """A PCB that is the panel: a small circle in the middle of each part on its front (a switch), to line text up with.
+    A guide only, never printed; right-click hides one ('marker:<part id>' in the label edits)."""
+    out = []
+    for fp in map(Footprint, kids(pcb, 'footprint')):
+        if fp.layer != 'F.Cu' or (edits.get(f'marker:{fp.uuid}') or {}).get('hide'):
+            continue
+        b = courtyard_box(fp)
+        cx, cy = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) if b else (fp.x, fp.y)
+        name = guess_label(fp)[0]
+        out.append(dict(geom=Point(cx, cy).buffer(0.75, quad_segs=16), text=fp.ref + (f' {name}' if name else ''),
+                        at=(cx, cy), fid=fp.uuid, ref=fp.ref, centre=True))
+    return [m for m in out if outline.buffer(1).contains(Point(m['at']))]
 
 def write_svg(path, x1, y1, x2, y2, shapes, labels=(), a=None):
     markers = getattr(a, '_markers', []) if a is not None else []
@@ -3825,7 +3839,7 @@ def main(argv=None, preview=None):
         problems += sum(1 for l in log[n0:] if l.startswith('WARN'))
         log.append(f"labels {len(placed)} on the silkscreen ({sum(1 for r in label_rows if r['hide'])} hidden, "
                    f"{sum(1 for r in label_rows if not r['hide'] and not r['text'].strip())} with no text)")
-    a._markers = [] if a._back or a._is_pcb else part_markers(pcb, set(cfg.get('_none_ids', set())) | set(ignore_uncut), outline)
+    a._markers = centre_markers(pcb, label_edits, outline) if a._is_pcb else [] if a._back else part_markers(pcb, set(cfg.get('_none_ids', set())) | set(ignore_uncut), outline)
     a._auto, knocked, a._art_items, a._knock_boxes, a._tab_boxes = [], set(), [], {}, []
     a._gone_boxes = []
     if a.auto_art == 'on':

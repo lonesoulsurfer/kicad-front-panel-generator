@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.36.1
+
+- **A marker in the middle of each part** when the PCB is the panel: a small blue target on each part on the front (a switch), so you can line up text with it. Text snaps to its middle. It is a guide only: it is not printed and not in the panel file. Right-click a marker → **Hide this marker**; right-click the panel → **Show hidden markers** brings them back.
+
 ## 0.36.0
 
 - **This PCB is the panel:** Panel tab → **Panel type → This PCB is the panel**. For a board that is itself the front (a watch face, a keypad with its switches on it). Panel Generator then:

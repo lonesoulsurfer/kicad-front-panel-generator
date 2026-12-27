@@ -1967,6 +1967,16 @@ class App(tk.Tk):
                         text=f"{t}  ·  not on the back panel - right-click to add this hole"))
                     c.tag_bind(i, '<Leave>', lambda e: self.hover.config(text='Hover over a cutout to see what it is.'))
         for mk in pv.get('markers', []):          # parts with no cutout (edge jacks...) and User.2 drawings: guides only
+            if mk.get('centre'):                  # the middle of a part on a PCB that is the panel: a small target
+                cx, cy = mk['at']; r = 0.75
+                ids = [c.create_oval(X(cx - r), Y(cy - r), X(cx + r), Y(cy + r), outline='#58a6ff', width=1),
+                       c.create_line(X(cx - 1.4 * r), Y(cy), X(cx + 1.4 * r), Y(cy), fill='#58a6ff'),
+                       c.create_line(X(cx), Y(cy - 1.4 * r), X(cx), Y(cy + 1.4 * r), fill='#58a6ff')]
+                for i in ids:
+                    c.tag_bind(i, '<Enter>', lambda e, t=mk['text']: self.hover.config(
+                        text=f"{t}  ·  its middle - text snaps to it; not printed  ·  right-click to hide it"))
+                    c.tag_bind(i, '<Leave>', lambda e: self.hover.config(text='Hover over a cutout to see what it is.'))
+                continue
             for p in (mk['geom'].geoms if hasattr(mk['geom'], 'geoms') else [mk['geom']]):
                 pts = [v for x, y in p.exterior.coords for v in (X(x), Y(y))]
                 if len(pts) >= 6:
@@ -4624,6 +4634,14 @@ class App(tk.Tk):
                 m.add_command(label=f"Take this hole off the back panel ({sh.get('label') or sh.get('ref', '')})",
                               command=lambda: self.back_hole(sh['key'], False))
                 m.add_separator()
+            mk = next((k for k in self.pv.get('markers', []) if k.get('centre')
+                       and math.hypot(k['at'][0] - x, k['at'][1] - y) < 1.5), None)
+            if mk and not sh:                          # the middle marker of a part (a PCB that is the panel)
+                m.add_command(label=f"Hide this marker ({mk['ref']})", command=lambda: (
+                    self.ui["label_edits"].__setitem__(f"marker:{mk['fid']}", {'hide': True}),
+                    self.persist_ui(), self.update_preview()))
+                m.tk_popup(e.x_root, e.y_root)
+                return
             if sh:                                     # on a hole: shapes round it, and the part's size
                 self.mark_menu(m, sh)
                 self.body_menu(m, sh)
@@ -4644,6 +4662,11 @@ class App(tk.Tk):
                 pass
             m.add_command(label='Add rectangle here', command=lambda: self.add_shape_at('rect', x, y))
             m.add_command(label='Add slot here', command=lambda: self.add_shape_at('slot', x, y))
+            hidden = [k for k in self.ui['label_edits'] if str(k).startswith('marker:')]
+            if hidden:
+                m.add_separator()
+                m.add_command(label=f'Show hidden markers ({len(hidden)})', command=lambda: (
+                    [self.ui["label_edits"].pop(k, None) for k in hidden], self.persist_ui(), self.update_preview()))
             gone = [k for k, v in self.ui['label_edits'].items() if isinstance(v, dict) and v.get('off')]
             if gone:
                 m.add_separator()
